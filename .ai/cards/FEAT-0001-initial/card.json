@@ -3,7 +3,7 @@
   "title": "initial",
   "slug": "initial",
   "folder": "FEAT-0001-initial",
-  "state": "activa",
+  "state": "en curso",
   "stage": "implement",
   "attempt": 0,
   "prompt": "start the project following the research.md",
@@ -43,7 +43,7 @@
   "flags": {
     "context_truncated": false
   },
-  "started_at": "2026-12-03T15:56:46",
+  "started_at": "2026-12-03T16:02:21",
   "applied": {
     "harness": "opencode",
     "guarantee": "enforced",
