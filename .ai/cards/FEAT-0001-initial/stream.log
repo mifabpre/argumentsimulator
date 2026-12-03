@@ -1,34 +1,85 @@
-I'll start by reading the card folder — the files are my only memory here.
-T01 is committed. Now let me read the exact T02 spec and the files it names.
-Behavior confirmed. Now writing the two files the step names.
-Full suite green. Let me record the one non-obvious decision before I report.
-## Implement — T02 (Pin the model layer)
+I'll read the card folder first — those files are my only memory. Then I check the work with real commands.
+Card read: stage `test`, attempt 0, previous round R06 was `implement` done. Now I verify what actually landed and what the suite really does.
+T01 and T02 landed; 31 of 33 plan steps are still absent. Now I run the real checks on what does exist, plus the live defects, as an outside tester.
+Suite green and the xfail is genuine. Now independent probes — the pinned values checked by hand, and the defects the plan still has to fix.
+One last batch: confirm `src/` is byte-identical to the last test round, so the defect evidence still holds, and probe the interrupt/bounds paths.
+## Test stage — what I ran and what I saw
 
-**Step done:** `T02 — Pin the model layer` (`RQ-02`). No other step touched.
+I ran this stage myself. The `rpitd_tester` subagent is not installed in this runtime (only `f2-performance-engineer` exists), so nothing was delegated. I fixed nothing and did not touch `research.md` or `plan.md`.
 
-**Files changed (only the two the step names):**
-- `tests/conftest.py` — new; shared fixtures only: `repo_root` (session-scoped) and a `persona_payload` factory.
-- `tests/test_models.py` — new; 61 characterization tests.
+### The requirement set is still empty — verified, not assumed
 
-**What is pinned**
-- `normalize_stance`: the 9 exact aliases, case/accent/whitespace folding, phrases inside longer text, and the `abstencion` fallback for `""`, `None`, prose and non-strings.
-- `display_stance`: only restores the accent, stored token untouched.
-- `coerce_confidence`: clamping, float rounding, digits inside strings, `None`/`bool` → default.
-- `Stance`: defaults and lenient payload (list → joined argument, `None` → empty, alias → canonical, unknown vocabulary → `abstencion`).
-- `AgentBriefing`, `Turn`, `Vote`, `DebateRecord`: defaults when keys are missing, plus loose-payload normalization.
-- `Persona`: defaults, required-field `ValidationError`, text cleaning and `;`/newline list splitting, and today's `persuasibility` coercion numbers.
+`research.md` defines **zero** `S#` identifiers. Checked twice, two ways:
 
-**Known-broken pin, as the step requires:** `test_out_of_range_persuasibility_is_reported` is `xfail(strict=True)` with the reason `Known-broken until T11 (RQ-12): …must warn instead of a silent substitution`. `--runxfail` proves the body really fails today (`CaptureResult(out='', err='')`), so T11 must remove that single marker.
+- `Select-String -Pattern "^\s*[-*]?\s*\*?\*?S\d+\b"` → **0 matches**
+- `Select-String -Pattern "\bS\d+\b"` → **0 matches** (so it is not a heading-format issue)
+- `plan.md` carries **86** `RQ-nn` occurrences, and the plan itself admits it invented them.
 
-**Real test result**
+No identifier exists in `research.md` that I may cite, and the instrument rejects IDs it does not know. So this report carries **no verdicts**. That is the honest output, not an omission — the same wall the previous test round hit.
+
+### What actually exists: 2 of 33 plan steps
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Suite | `python -m pytest -q` | **61 passed, 1 xfailed**, exit **0** |
+| CLI | `python -m src --help` | exit **0**, usage line printed |
+| Package | `import src.main` | `main` callable → True |
+| Tests present | `tests/` | `test_harness.py`, `test_models.py`, `conftest.py`, `__init__.py` |
+
+R06 landed exactly T02 and nothing else: `git show --stat 7a2176e` is `tests/conftest.py` + `tests/test_models.py` only. Good scope discipline.
+
+I spot-checked the pins instead of trusting the file names — the values are real, not vacuous:
+
 ```
-python -m pytest -q
-61 passed, 1 xfailed in 0.93s          exit 0
+normalize_stance("A FAVOR")            -> "a favor"
+normalize_stance("estoy EN CONTRA…")   -> "en contra"
+normalize_stance(None)                 -> "abstencion"
+coerce_confidence(150/-20/65.5)        -> 100 / 0 / 66
+Stance()                               -> {'stance':'abstencion','confidence':50,…}
 ```
-`-rx` confirms the xfail is the T11/RQ-12 pin, not a stray skip. `git status` shows only `tests/conftest.py` and `tests/test_models.py` (plus the pipeline's `stream.log`); `src/` is untouched, and `research.md` / `plan.md` were not edited.
 
-Next step in the plan is T02's successor, `T03 — Pin the engine and persistence seams`.
+The `xfail` is strict and genuinely failing today: `pytest --runxfail -k out_of_range` → **1 failed**, asserting on `CaptureResult(out='', err='')`. That is a correct known-broken pin with its fixing step named (T11).
+
+### The rest is absent
+
+`paths.py`, `markdown.py`, `personas.py`, `pipeline.py`, `engine.py`, `transcript.py`, `voting.py`, `persistence.py`, `input.py`, `logging_setup.py` → **all `Test-Path` False**.
+
+`src/` is byte-identical to the last test round, so the defect evidence still stands — and I re-ran the key probes anyway:
+
+| Probe | Observed now |
+| --- | --- |
+| `find_latest_record("a")` with `a_*` + `a_b_*` | returns **`a_b_20260102T000000Z.json`** |
+| vote note `a \| b` | row `\| p1 \| a favor \| a \| b \|` — table broken |
+| vote slug missing from personas | renders **fine** (no `KeyError`) |
+| turn speaker missing | **`KeyError 'ghost'`** |
+| `Persona.model_fields` | 8 old fields; `assertiveness/verbosity/emotionality/argument_style` **dropped** on re-save |
+| `persuasibility=99` | silently **10**, nothing printed |
+| `DebateRecord.model_fields` | v1 only, no facts/events/discussions |
+| `import logging` in `src/*.py` | **0** |
+| `opencode_client.py:26` | `except Exception:` around the SDK import |
+| hub `_ask` on `KeyboardInterrupt` | returns `None` = same as EOF → harness quits |
+| `_ask_count("9999")` | **9999**, no upper bound |
+| `debate --replay C:\Windows\win.ini` | file **read and parsed**, error quotes its contents |
+| README | 19 lines, only `## Install` / `## Run` |
+
+### One plan defect worth your attention
+
+T03 says its "done when" pins a `KeyError` **on a missing vote slug**. That defect does not exist — a missing vote slug renders fine. The real `KeyError` is a missing **turn speaker**. T03 as written would pin the wrong thing or fail against correct code. Same root as the plan's own noted risk: the `research.md` line references are stale.
+
+### Why `blocked`, not `done`
+
+31 of 33 steps have no code, so the feature that the card promises — private pair discussions, engine, voting, replay v2, pipeline, persona parameters — cannot be run at all. Two structural decisions are yours:
+
+1. **The plan's shape guarantees this loop.** 33 steps, one per implement run, means every test round stays blocked until the last step. If you want test rounds to mean something before then, the implement stage needs to take a batch of steps per round.
+2. **The verdict instrument needs `S#` in `research.md`.** I am forbidden to edit it, and the plan is forbidden to invent IDs — yet the tester may only cite IDs research defines. Until one of those changes, no test round can produce verdicts.
 
 ```json
-{"stage": "implement", "result": "done", "cause": null, "need": "", "evidence": "Plan step T02 (RQ-02) completed; nothing else touched. Created tests/conftest.py (repo_root session fixture + persona_payload factory) and tests/test_models.py (61 tests) pinning today's lenient model normalization: normalize_stance aliases ('a favor','favor','in favor','en contra','contra','against','abstencion','abstention','abstain'), case/accent/whitespace folding, substring matches inside longer text ('estoy EN CONTRA de eso' -> 'en contra') and the abstencion fallback for '', None, 'no lo se', 42; display_stance accent restore; coerce_confidence clamping (150->100, -20->0, 65.5->66, '72%'->72, None/True/False->50); Stance defaults {stance:'abstencion',confidence:50,argument:'',reaction:''} and loose payload (stance='favor'->'a favor', confidence='88'->88, argument list->joined, reaction=None->''); AgentBriefing/Turn/Vote/DebateRecord defaults with missing keys and loose payloads; Persona defaults, required-field ValidationError (missing name+archetype), ';'/newline list splitting and today's persuasibility coercion (99->10, -3->0, 7.6->8, '7'->7, 'high'->5, True->5, None->5). Known-broken pin: tests/test_models.py::test_out_of_range_persuasibility_is_reported is xfail(strict=True) with reason 'Known-broken until T11 (RQ-12)'; `pytest --runxfail -k out_of_range` fails on 'CaptureResult(out=\\'\\', err=\\'\\')', proving the pinned body genuinely fails today and T11 must remove the marker. Suite: `.venv\\Scripts\\python.exe -m pytest -q` => '61 passed, 1 xfailed in 0.93s', exit 0; `-rx` names the T11/RQ-12 xfail. Files touched: only tests/conftest.py and tests/test_models.py (git status: '?? tests/conftest.py', '?? tests/test_models.py', plus the pipeline's ' M .ai/cards/FEAT-0001-initial/stream.log'); src/ unchanged and research.md/plan.md not edited. Note: the rpitd_implementer subagent is not installed in this runtime (only f2-performance-engineer is available), so the step ran inline.", "verdicts": []}
+{
+  "stage": "test",
+  "result": "blocked",
+  "cause": "implement",
+  "need": "Resume implement at T03. Only T01 (harness) and T02 (model pins) exist: git shows 85cd5ce and 7a2176e, `git diff 85cd5ce -- src pyproject.toml README.md .gitignore` is empty, and all ten planned modules (paths, markdown, personas, pipeline, engine, transcript, voting, persistence, input, logging_setup) are absent, so 31 of 33 steps have no code to test. Two decisions for you: (1) have implement take a batch of steps per run, otherwise every test round stays blocked until the very last step; (2) decide how per-requirement verdicts can exist at all, since research.md defines no S# and the plan's invented RQ-nn are rejected by the instrument. Also fix plan T03: it says it will pin a KeyError on a missing vote slug, but a missing vote slug renders fine — the real KeyError is a missing turn speaker.",
+  "evidence": "Ran with .venv\\Scripts\\python.exe (Python 3.13.3); rpitd_tester is not installed in this runtime so the stage ran inline. Requirement-ID check: Select-String on research.md for '^\\s*[-*]?\\s*\\*?\\*?S\\d+\\b' => 0 matches and for '\\bS\\d+\\b' => 0 matches, so no citable requirement identifiers exist and this report carries no verdicts; plan.md has 86 RQ-nn occurrences and states it invented them. Suite: `python -m pytest -q` => '61 passed, 1 xfailed in 0.89s', exit 0; tests/ holds test_harness.py (2 tests), test_models.py (22 test functions, 58 asserts, 61 cases) and conftest.py. T01 done-when verified: `python -m src --help` exit 0 with 'usage: main.py [-h] {situation,cast,briefing,debate,transcript}'; `import src.main` exposes callable main => True. T02 done-when verified by independent probes, not by trusting the test names: normalize_stance('A FAVOR')='a favor', ('estoy EN CONTRA de eso')='en contra', (None)='abstencion'; coerce_confidence(150,-20,65.5)=100,0,66; coerce_confidence('high',True)=50,50; Stance()={'stance':'abstencion','confidence':50,'argument':'','reaction':''}; Stance(argument=['a','b']).argument='a\\nb'. xfail integrity: tests/test_models.py:278 is xfail(strict=True) and `pytest --runxfail -k out_of_range` => '1 failed', AssertionError at tests/test_models.py:291 on CaptureResult(out='', err=''), so the pinned defect is real and T11 must remove the marker. R06 scope: `git show --stat 7a2176e` = card.json, instructions.md, stream.log, tests/conftest.py (+38), tests/test_models.py (+291) and no src file. Absence: paths.py, markdown.py, personas.py, pipeline.py, engine.py, transcript.py, voting.py, persistence.py, input.py, logging_setup.py all Test-Path False. src/ unchanged since 85cd5ce (`git diff --stat 85cd5ce -- src pyproject.toml README.md .gitignore` empty), and the probes were re-run anyway: find_latest_record('a') over a_20260101T000000Z.json + a_b_20260102T000000Z.json returns a_b_20260102T000000Z.json; render_transcript with vote note 'a | b' emits '| p1 | a favor | a | b |'; a vote slug absent from personas renders without error while a turn speaker absent raises KeyError 'ghost' (so plan T03's stated defect is wrong); Persona.model_fields = ['slug','name','archetype','values','persuasibility','speaking_style','red_lines','background'] and cast/alvaro.json loses argument_style/assertiveness/emotionality/verbosity on model_validate+model_dump; Persona(persuasibility=99) => 10 silently; DebateRecord.model_fields = v1 only (situation_name, cast_slugs, brief, turns, votes, outcome, saved_at, transcript_md); 0 'import logging' matches in src/*.py; opencode_client.py:26 is 'except Exception:'; hub._ask returns None and _pause returns False on KeyboardInterrupt (same as EOF, so run_hub quits); hub._ask_count('9999') => 9999; `debate --situation raceengineersarguments --replay C:\\Windows\\win.ini` read and parsed that file (error input_value quotes '; for 16-bit app support'); `situation show --name ../../etc` reached the filesystem and failed only as 'la situacion no existe'; README.md is 19 lines with only '## Install' and '## Run'. Nothing was fixed; research.md and plan.md were not edited; no report file was created in the card folder; git status --porcelain lists only ' M .ai/cards/FEAT-0001-initial/stream.log'. Temp scratch directories created outside the worktree were removed.",
+  "verdicts": []
+}
 ```

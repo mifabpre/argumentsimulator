@@ -2064,3 +2064,435 @@ Next step in the plan is T02's successor, `T03 — Pin the engine and persistenc
     [0m⚙ [0mexecute {"code":"const r = await tools.engram.mem_save({\n  title: \"Pinned model layer with characterization tests (FEAT-0001 T02)\",\n  type: \"pattern\",\n  scope: \"project\",\n  topic_key: \"argumentsimulator/tests/model-layer-pins\",\n  content: \"What: Added tests/conftest.py (repo_root + persona_payload factory) and tests/test_models.py pinning today's lenient normalization: normalize_stance aliases/substrings/fallback, coerce_confidence clamping, Stance/AgentBriefing/Turn/Vote/DebateRecord defaults and loose payloads, Persona text/list cleaning and persuasibility coercion.\\nWhy: Plan step T02 (RQ-02) is the safety net before the debate redesign.\\nWhere: tests/conftest.py, tests/test_models.py. 61 passed, 1 xfailed.\\nLearned: Exactly one known-broken pin is xfail(strict=True) in test_models - the silent persuasibility substitution, fixed by T11. Asserting the extra persona parameter keys (assertiveness/verbosity/emotionality/argument_style) being dropped was left to T12's persona round-trip test on purpose, so T11 only has one marker to remove.\"\n});\nreturn JSON.stringify(r).slice(0, 300);\n"} 
     > gentle-orchestrator · deepseek-v4.1-flash
 
+## R07 - test - blocked
+
+I'll read the card folder first — those files are my only memory. Then I check the work with real commands.
+Card read: stage `test`, attempt 0, previous round R06 was `implement` done. Now I verify what actually landed and what the suite really does.
+T01 and T02 landed; 31 of 33 plan steps are still absent. Now I run the real checks on what does exist, plus the live defects, as an outside tester.
+Suite green and the xfail is genuine. Now independent probes — the pinned values checked by hand, and the defects the plan still has to fix.
+One last batch: confirm `src/` is byte-identical to the last test round, so the defect evidence still holds, and probe the interrupt/bounds paths.
+## Test stage — what I ran and what I saw
+
+I ran this stage myself. The `rpitd_tester` subagent is not installed in this runtime (only `f2-performance-engineer` exists), so nothing was delegated. I fixed nothing and did not touch `research.md` or `plan.md`.
+
+### The requirement set is still empty — verified, not assumed
+
+`research.md` defines **zero** `S#` identifiers. Checked twice, two ways:
+
+- `Select-String -Pattern "^\s*[-*]?\s*\*?\*?S\d+\b"` → **0 matches**
+- `Select-String -Pattern "\bS\d+\b"` → **0 matches** (so it is not a heading-format issue)
+- `plan.md` carries **86** `RQ-nn` occurrences, and the plan itself admits it invented them.
+
+No identifier exists in `research.md` that I may cite, and the instrument rejects IDs it does not know. So this report carries **no verdicts**. That is the honest output, not an omission — the same wall the previous test round hit.
+
+### What actually exists: 2 of 33 plan steps
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Suite | `python -m pytest -q` | **61 passed, 1 xfailed**, exit **0** |
+| CLI | `python -m src --help` | exit **0**, usage line printed |
+| Package | `import src.main` | `main` callable → True |
+| Tests present | `tests/` | `test_harness.py`, `test_models.py`, `conftest.py`, `__init__.py` |
+
+R06 landed exactly T02 and nothing else: `git show --stat 7a2176e` is `tests/conftest.py` + `tests/test_models.py` only. Good scope discipline.
+
+I spot-checked the pins instead of trusting the file names — the values are real, not vacuous:
+
+```
+normalize_stance("A FAVOR")            -> "a favor"
+normalize_stance("estoy EN CONTRA…")   -> "en contra"
+normalize_stance(None)                 -> "abstencion"
+coerce_confidence(150/-20/65.5)        -> 100 / 0 / 66
+Stance()                               -> {'stance':'abstencion','confidence':50,…}
+```
+
+The `xfail` is strict and genuinely failing today: `pytest --runxfail -k out_of_range` → **1 failed**, asserting on `CaptureResult(out='', err='')`. That is a correct known-broken pin with its fixing step named (T11).
+
+### The rest is absent
+
+`paths.py`, `markdown.py`, `personas.py`, `pipeline.py`, `engine.py`, `transcript.py`, `voting.py`, `persistence.py`, `input.py`, `logging_setup.py` → **all `Test-Path` False**.
+
+`src/` is byte-identical to the last test round, so the defect evidence still stands — and I re-ran the key probes anyway:
+
+| Probe | Observed now |
+| --- | --- |
+| `find_latest_record("a")` with `a_*` + `a_b_*` | returns **`a_b_20260102T000000Z.json`** |
+| vote note `a \| b` | row `\| p1 \| a favor \| a \| b \|` — table broken |
+| vote slug missing from personas | renders **fine** (no `KeyError`) |
+| turn speaker missing | **`KeyError 'ghost'`** |
+| `Persona.model_fields` | 8 old fields; `assertiveness/verbosity/emotionality/argument_style` **dropped** on re-save |
+| `persuasibility=99` | silently **10**, nothing printed |
+| `DebateRecord.model_fields` | v1 only, no facts/events/discussions |
+| `import logging` in `src/*.py` | **0** |
+| `opencode_client.py:26` | `except Exception:` around the SDK import |
+| hub `_ask` on `KeyboardInterrupt` | returns `None` = same as EOF → harness quits |
+| `_ask_count("9999")` | **9999**, no upper bound |
+| `debate --replay C:\Windows\win.ini` | file **read and parsed**, error quotes its contents |
+| README | 19 lines, only `## Install` / `## Run` |
+
+### One plan defect worth your attention
+
+T03 says its "done when" pins a `KeyError` **on a missing vote slug**. That defect does not exist — a missing vote slug renders fine. The real `KeyError` is a missing **turn speaker**. T03 as written would pin the wrong thing or fail against correct code. Same root as the plan's own noted risk: the `research.md` line references are stale.
+
+### Why `blocked`, not `done`
+
+31 of 33 steps have no code, so the feature that the card promises — private pair discussions, engine, voting, replay v2, pipeline, persona parameters — cannot be run at all. Two structural decisions are yours:
+
+1. **The plan's shape guarantees this loop.** 33 steps, one per implement run, means every test round stays blocked until the last step. If you want test rounds to mean something before then, the implement stage needs to take a batch of steps per round.
+2. **The verdict instrument needs `S#` in `research.md`.** I am forbidden to edit it, and the plan is forbidden to invent IDs — yet the tester may only cite IDs research defines. Until one of those changes, no test round can produce verdicts.
+
+```json
+{
+  "stage": "test",
+  "result": "blocked",
+  "cause": "implement",
+  "need": "Resume implement at T03. Only T01 (harness) and T02 (model pins) exist: git shows 85cd5ce and 7a2176e, `git diff 85cd5ce -- src pyproject.toml README.md .gitignore` is empty, and all ten planned modules (paths, markdown, personas, pipeline, engine, transcript, voting, persistence, input, logging_setup) are absent, so 31 of 33 steps have no code to test. Two decisions for you: (1) have implement take a batch of steps per run, otherwise every test round stays blocked until the very last step; (2) decide how per-requirement verdicts can exist at all, since research.md defines no S# and the plan's invented RQ-nn are rejected by the instrument. Also fix plan T03: it says it will pin a KeyError on a missing vote slug, but a missing vote slug renders fine — the real KeyError is a missing turn speaker.",
+  "evidence": "Ran with .venv\\Scripts\\python.exe (Python 3.13.3); rpitd_tester is not installed in this runtime so the stage ran inline. Requirement-ID check: Select-String on research.md for '^\\s*[-*]?\\s*\\*?\\*?S\\d+\\b' => 0 matches and for '\\bS\\d+\\b' => 0 matches, so no citable requirement identifiers exist and this report carries no verdicts; plan.md has 86 RQ-nn occurrences and states it invented them. Suite: `python -m pytest -q` => '61 passed, 1 xfailed in 0.89s', exit 0; tests/ holds test_harness.py (2 tests), test_models.py (22 test functions, 58 asserts, 61 cases) and conftest.py. T01 done-when verified: `python -m src --help` exit 0 with 'usage: main.py [-h] {situation,cast,briefing,debate,transcript}'; `import src.main` exposes callable main => True. T02 done-when verified by independent probes, not by trusting the test names: normalize_stance('A FAVOR')='a favor', ('estoy EN CONTRA de eso')='en contra', (None)='abstencion'; coerce_confidence(150,-20,65.5)=100,0,66; coerce_confidence('high',True)=50,50; Stance()={'stance':'abstencion','confidence':50,'argument':'','reaction':''}; Stance(argument=['a','b']).argument='a\\nb'. xfail integrity: tests/test_models.py:278 is xfail(strict=True) and `pytest --runxfail -k out_of_range` => '1 failed', AssertionError at tests/test_models.py:291 on CaptureResult(out='', err=''), so the pinned defect is real and T11 must remove the marker. R06 scope: `git show --stat 7a2176e` = card.json, instructions.md, stream.log, tests/conftest.py (+38), tests/test_models.py (+291) and no src file. Absence: paths.py, markdown.py, personas.py, pipeline.py, engine.py, transcript.py, voting.py, persistence.py, input.py, logging_setup.py all Test-Path False. src/ unchanged since 85cd5ce (`git diff --stat 85cd5ce -- src pyproject.toml README.md .gitignore` empty), and the probes were re-run anyway: find_latest_record('a') over a_20260101T000000Z.json + a_b_20260102T000000Z.json returns a_b_20260102T000000Z.json; render_transcript with vote note 'a | b' emits '| p1 | a favor | a | b |'; a vote slug absent from personas renders without error while a turn speaker absent raises KeyError 'ghost' (so plan T03's stated defect is wrong); Persona.model_fields = ['slug','name','archetype','values','persuasibility','speaking_style','red_lines','background'] and cast/alvaro.json loses argument_style/assertiveness/emotionality/verbosity on model_validate+model_dump; Persona(persuasibility=99) => 10 silently; DebateRecord.model_fields = v1 only (situation_name, cast_slugs, brief, turns, votes, outcome, saved_at, transcript_md); 0 'import logging' matches in src/*.py; opencode_client.py:26 is 'except Exception:'; hub._ask returns None and _pause returns False on KeyboardInterrupt (same as EOF, so run_hub quits); hub._ask_count('9999') => 9999; `debate --situation raceengineersarguments --replay C:\\Windows\\win.ini` read and parsed that file (error input_value quotes '; for 16-bit app support'); `situation show --name ../../etc` reached the filesystem and failed only as 'la situacion no existe'; README.md is 19 lines with only '## Install' and '## Run'. Nothing was fixed; research.md and plan.md were not edited; no report file was created in the card folder; git status --porcelain lists only ' M .ai/cards/FEAT-0001-initial/stream.log'. Temp scratch directories created outside the worktree were removed.",
+  "verdicts": []
+}
+```
+
+### stderr
+
+    [0m
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mGet-ChildItem "D:\Python Scripts\argumentsimulator\.ai\cards\FEAT-0001-initial" | Select-Object Name,Length,LastWriteTime; Write-Output "=== card.json ==="; Get-Content "D:\Python Scripts\argumentsimulator\.ai\cards\FEAT-0001-initial\card.json"
+    Name            Length LastWriteTime      
+    ----            ------ -------------      
+    card.json         2359 03/12/2026 17:08:01
+    instructions.md 131693 03/12/2026 17:08:00
+    plan.md          34687 03/12/2026 16:01:48
+    research.md      24346 03/12/2026 15:56:26
+    stream.log           0 03/12/2026 17:08:01
+    === card.json ===
+    {
+      "id": "FEAT-0001",
+      "title": "initial",
+      "slug": "initial",
+      "folder": "FEAT-0001-initial",
+      "state": "en curso",
+      "stage": "test",
+      "attempt": 0,
+      "prompt": "start the project following the research.md",
+      "research_source": "research.md",
+      "agent": "rpitd-claude",
+      "documents": {
+        "research.md": "c0611f1c5c92da8516ac78c3bf236618a010ed0e7f47b4105ef7a4b4a6d09852",
+        "plan.md": "f91d88c7f6bd8f5cab9b7e026a05cfb30468db83a5a574f08739df907d8e652f",
+        "instructions.md": "1530c730577c77206c6bdf8466e5741a211f0d77ab092682944dc199d9b27f57"
+      },
+      "transitions": [
+        {
+          "round": "R01",
+          "stage": "plan",
+          "attempt": 1,
+          "result": "blocked",
+          "cause": "plan",
+          "date": "2026-12-03T15:58:04",
+          "guarantee": "enforced",
+          "isolation": "none",
+          "exit_code": 0
+        },
+        {
+          "round": "R02",
+          "stage": "plan",
+          "attempt": 2,
+          "result": "done",
+          "cause": null,
+          "date": "2026-12-03T16:02:21",
+          "guarantee": "enforced",
+          "isolation": "none",
+          "exit_code": 0
+        },
+        {
+          "round": "R03",
+          "stage": "implement",
+          "attempt": 1,
+          "result": "done",
+          "cause": null,
+          "date": "2026-12-03T16:05:14",
+          "guarantee": "enforced",
+          "isolation": "none",
+          "exit_code": 0
+        },
+        {
+          "round": "R04",
+          "stage": "test",
+          "attempt": 1,
+          "result": "blocked",
+          "cause": "test",
+          "date": "2026-12-03T16:07:06",
+          "guarantee": "enforced",
+          "isolation": "none",
+          "exit_code": 0
+        },
+        {
+          "round": "R05",
+          "stage": "test",
+          "attempt": 2,
+          "result": "blocked",
+          "cause": null,
+          "date": "2026-12-03T17:04:23",
+          "guarantee": "enforced",
+          "isolation": "none",
+          "exit_code": 0
+        },
+        {
+          "round": "R06",
+          "stage": "implement",
+          "attempt": 1,
+          "result": "done",
+          "cause": null,
+          "date": "2026-12-03T17:08:00",
+          "guarantee": "enforced",
+          "isolation": "none",
+          "exit_code": 0
+        }
+      ],
+      "blocked": null,
+      "close": null,
+      "flags": {
+        "context_truncated": true
+      },
+      "started_at": "2026-12-03T17:08:00",
+      "applied": {
+        "harness": "opencode",
+        "guarantee": "enforced",
+        "isolation": "none"
+      }
+    }
+    [0m$ [0mgit log --oneline -12; Write-Output "=== status ==="; git status --porcelain; Write-Output "=== branch ==="; git rev-parse --abbrev-ref HEAD
+    da0e7c2 stage test starts
+    7a2176e stage implement done
+    312b42c stage implement starts
+    edf6ea6 stage test blocked
+    acd71ab stage test starts
+    85cd5ce stage implement done
+    29371ae stage implement starts
+    9edc6cc stage plan done
+    ee8f446 stage plan starts
+    === status ===
+     M .ai/cards/FEAT-0001-initial/stream.log
+    === branch ===
+    ai/FEAT-0001-initial
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mWrite-Output "=== R06 commit contents ==="; git --no-pager show --stat --oneline 7a2176e | Select-Object -First 20; Write-Output "=== research.md S# markers ==="; (Select-String -Path .ai\cards\FEAT-0001-initial\research.md -Pattern "^\s*[-*]?\s*\*?\*?S\d+\b" | Measure-Object).Count; Write-Output "=== research.md any standalone S<digit> ==="; (Select-String -Path .ai\cards\FEAT-0001-initial\research.md -Pattern "\bS\d+\b" | Measure-Object).Count; Write-Output "=== plan.md RQ markers ==="; (Select-String -Path .ai\cards\FEAT-0001-initial\plan.md -Pattern "RQ-\d+" | Measure-Object).Count
+    === R06 commit contents ===
+    7a2176e stage implement done
+     .ai/cards/FEAT-0001-initial/card.json       |  17 +-
+     .ai/cards/FEAT-0001-initial/instructions.md | 217 +++++++++++++++++++++
+     .ai/cards/FEAT-0001-initial/stream.log      |  80 +++-----
+     tests/conftest.py                           |  38 ++++
+     tests/test_models.py                        | 291 ++++++++++++++++++++++++++++
+     5 files changed, 585 insertions(+), 58 deletions(-)
+    === research.md S# markers ===
+    0
+    === research.md any standalone S<digit> ===
+    0
+    === plan.md RQ markers ===
+    86
+    [0m$ [0mWrite-Output "=== tests ==="; Get-ChildItem tests -File | Select-Object Name,Length; Write-Output "=== planned modules ==="; foreach ($m in @("paths.py","markdown.py","personas.py","pipeline.py","engine.py","transcript.py","voting.py","persistence.py","input.py","logging_setup.py")) { "{0,-20} {1}" -f $m, (Test-Path "src\$m") }; Write-Output "=== pytest ==="; .venv\Scripts\python.exe -m pytest -q 2>&1 | Select-Object -Last 8; Write-Output "=== pytest exit=$LASTEXITCODE ==="
+    === tests ===
+    
+    Name            Length
+    ----            ------
+    conftest.py       1093
+    test_harness.py    623
+    test_models.py    8695
+    __init__.py         40
+    === planned modules ===
+    paths.py             False
+    markdown.py          False
+    personas.py          False
+    pipeline.py          False
+    engine.py            False
+    transcript.py        False
+    voting.py            False
+    persistence.py       False
+    input.py             False
+    logging_setup.py     False
+    === pytest ===
+    .............................................................x           [100%]
+    61 passed, 1 xfailed in 0.89s
+    === pytest exit=0 ===
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mWrite-Output "=== xfail is the T11 pin, strict ==="; Select-String -Path tests\test_models.py -Pattern "xfail|strict" | Select-Object -First 6; Write-Output "=== --runxfail proves body fails ==="; .venv\Scripts\python.exe -m pytest tests/test_models.py -q --runxfail -k out_of_range 2>&1 | Select-Object -Last 4; Write-Output "=== assertion count ==="; (Select-String -Path tests\test_models.py -Pattern "^\s*assert " | Measure-Object).Count; Write-Output "=== test count ==="; (Select-String -Path tests\test_models.py -Pattern "^def test_" | Measure-Object).Count
+    === xfail is the T11 pin, strict ===
+    
+    tests\test_models.py:6:test in the same commit (see the ``xfail`` marker for the known-broken case and
+    tests\test_models.py:278:@pytest.mark.xfail(
+    tests\test_models.py:279:    strict=True,
+    === --runxfail proves body fails ===
+    tests\test_models.py:291: AssertionError
+    =========================== short test summary info ===========================
+    FAILED tests/test_models.py::test_out_of_range_persuasibility_is_reported - A...
+    1 failed, 59 deselected in 0.18s
+    === assertion count ===
+    58
+    === test count ===
+    22
+    [0m$ [0m$r = Start-Process -FilePath ".venv\Scripts\python.exe" -ArgumentList "-m","src","--help" -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$env:TEMP\t_help.txt" -RedirectStandardError "$env:TEMP\t_help_err.txt"; Write-Output "help exit=$($r.ExitCode)"; Get-Content "$env:TEMP\t_help.txt" -TotalCount 2; Write-Output "=== import main ==="; .venv\Scripts\python.exe -c "import src.main as m; print('main callable:', callable(getattr(m,'main',None)))"; Write-Output "=== test_harness ==="; Get-Content tests\test_harness.py; Remove-Item "$env:TEMP\t_help.txt","$env:TEMP\t_help_err.txt" -ErrorAction SilentlyContinue
+    help exit=0
+    usage: main.py [-h] {situation,cast,briefing,debate,transcript} ...
+    
+    === import main ===
+    main callable: True
+    === test_harness ===
+    """Harness checks: the package is runnable and the suite is executable."""
+    
+    from __future__ import annotations
+    
+    import subprocess
+    import sys
+    from pathlib import Path
+    
+    REPO_ROOT = Path(__file__).resolve().parent.parent
+    
+    
+    def test_src_main_exposes_main() -> None:
+        import src.main
+    
+        assert callable(src.main.main)
+    
+    
+    def test_python_dash_m_src_help_exits_zero() -> None:
+        result = subprocess.run(
+            [sys.executable, "-m", "src", "--help"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+    
+        assert result.returncode == 0, result.stderr
+        assert "usage" in result.stdout.lower()
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0m$env:PYTHONPATH="D:\Python Scripts\argumentsimulator"; $probe = "$env:TEMP\t_probe_a.py"; @'
+    import json, tempfile, pathlib
+    from src.models import (Persona, AgentBriefing, Turn, Vote, Stance, DebateRecord,
+                            normalize_stance, display_stance, coerce_confidence)
+    import src.debate as d
+    
+    # --- independent spot checks of what T02 claims to pin ---
+    print("norm 'A FAVOR'          ->", normalize_stance("A FAVOR"))
+    print("norm 'estoy EN CONTRA'  ->", normalize_stance("estoy EN CONTRA de eso"))
+    print("norm None               ->", normalize_stance(None))
+    print("display_stance          ->", display_stance("abstencion"))
+    print("coerce 150/-20/65.5     ->", coerce_confidence(150), coerce_confidence(-20), coerce_confidence(65.5))
+    print("coerce 'high'/True      ->", coerce_confidence("high"), coerce_confidence(True))
+    print("Stance()                ->", Stance().model_dump())
+    print("Stance list argument    ->", Stance(argument=["a","b"]).argument)
+    
+    # --- RQ-16: persona parameters absent? ---
+    print("Persona fields          ->", list(Persona.model_fields))
+    src = json.loads(pathlib.Path("cast/alvaro.json").read_text(encoding="utf-8"))
+    pa = Persona.model_validate(src)
+    print("new params kept         ->", sorted(k for k in pa.model_dump() if k in ("assertiveness","verbosity","emotionality","argument_style")))
+    print("persuasibility 99       ->", Persona(slug="x",name="X",archetype="a",persuasibility=99).persuasibility)
+    
+    # --- RQ-08 / RQ-09 / RQ-10 live ---
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="t_probe_", dir=pathlib.Path(tempfile.gettempdir())))
+    (tmp / "a_20260101T000000Z.json").write_text("{}", encoding="utf-8")
+    (tmp / "a_b_20260102T000000Z.json").write_text("{}", encoding="utf-8")
+    d.DEBATES_DIR = tmp; d.ensure_dirs = lambda: None
+    print("find_latest_record('a') ->", d.find_latest_record("a").name)
+    
+    p = Persona(slug="p1", name="P1", archetype="x")
+    b = AgentBriefing(persona=p)
+    st = d.DebateState("s", "brief", [p], {"p1": b})
+    st.record_vote(Vote(agent="p1", choice="a favor", note="a | b"))
+    print("pipe in note row        ->", [l for l in d.render_transcript(st).splitlines() if "a | b" in l])
+    st2 = d.DebateState("s", "brief", [p], {"p1": b}); st2.record_vote(Vote(agent="ghost", choice="a favor"))
+    try:
+        d.render_transcript(st2); print("missing vote slug       -> rendered ok")
+    except KeyError as e: print("missing vote slug       -> KeyError", e)
+    st3 = d.DebateState("s", "brief", [p], {"p1": b}); st3.turns.append(Turn(speaker="ghost", stance=Stance(argument="hola")))
+    try:
+        d.render_transcript(st3); print("missing turn speaker    -> rendered ok")
+    except KeyError as e: print("missing turn speaker    -> KeyError", e)
+    
+    # --- RQ-41: record schema ---
+    print("DebateRecord fields     ->", list(DebateRecord.model_fields))
+    print("scratch:", tmp)
+    '@ | Set-Content $probe -Encoding utf8; .venv\Scripts\python.exe $probe 2>&1; Remove-Item $probe -ErrorAction SilentlyContinue
+    norm 'A FAVOR'          -> a favor
+    norm 'estoy EN CONTRA'  -> en contra
+    norm None               -> abstencion
+    display_stance          -> abstenci�n
+    coerce 150/-20/65.5     -> 100 0 66
+    coerce 'high'/True      -> 50 50
+    Stance()                -> {'stance': 'abstencion', 'confidence': 50, 'argument': '', 'reaction': ''}
+    Stance list argument    -> a
+    b
+    Persona fields          -> ['slug', 'name', 'archetype', 'values', 'persuasibility', 'speaking_style', 'red_lines', 'background']
+    new params kept         -> []
+    persuasibility 99       -> 10
+    find_latest_record('a') -> a_b_20260102T000000Z.json
+    pipe in note row        -> ['| p1 | a favor | a | b |']
+    missing vote slug       -> rendered ok
+    missing turn speaker    -> KeyError 'ghost'
+    DebateRecord fields     -> ['situation_name', 'cast_slugs', 'brief', 'turns', 'votes', 'outcome', 'saved_at', 'transcript_md']
+    scratch: C:\Users\MIGUEL~1\AppData\Local\Temp\t_probe_r_48d359
+    [0m$ [0mWrite-Output "=== RQ-01/RQ-03 fresh ==="; .venv\Scripts\python.exe -m pytest -q 2>&1 | Select-Object -Last 3; Write-Output "=== RQ-06 path safety ==="; .venv\Scripts\python.exe -m src situation show --name "../../etc" 2>&1 | Select-Object -First 2; Write-Output "exit=$LASTEXITCODE"; Write-Output "=== RQ-13 replay outside root ==="; .venv\Scripts\python.exe -m src debate --situation raceengineersarguments --replay "C:\Windows\win.ini" 2>&1 | Select-Object -First 2; Write-Output "exit=$LASTEXITCODE"; Write-Output "=== RQ-04 logging ==="; (Select-String -Path src\*.py -Pattern "^\s*(import logging|from logging)" | Measure-Object).Count; Write-Output "=== RQ-15 sdk guard ==="; Select-String -Path src\opencode_client.py -Pattern "except Exception|except ImportError" | Select-Object -First 3
+    === RQ-01/RQ-03 fresh ===
+    .............................................................x           [100%]
+    61 passed, 1 xfailed in 0.92s
+    === RQ-06 path safety ===
+    [error] la situación '../../etc' no existe.
+    exit=1
+    === RQ-13 replay outside root ===
+    [error] el archivo de replay no es una transcripción válida: 1 validation error for DebateRecord
+      Invalid JSON: expected value at line 1 column 1 [type=json_invalid, input_value='; for 16-bit app support...iles]\n[Mail]\nMAPI=1\n', input_type=str]
+    exit=-1
+    === RQ-04 logging ===
+    0
+    === RQ-15 sdk guard ===
+    
+    src\opencode_client.py:26:except Exception:  # pragma: no cover - depends on the local environment
+    src\opencode_client.py:221:        except Exception as exc:  # pragma: no cover - environment dependent
+    src\opencode_client.py:244:        except Exception as exc:
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mWrite-Output "=== src/tests changed since 85cd5ce? ==="; git --no-pager diff --stat 85cd5ce -- src pyproject.toml README.md .gitignore; Write-Output "(empty above = unchanged)"; Write-Output "=== tests changed since 85cd5ce ==="; git --no-pager diff --stat 85cd5ce -- tests
+    === src/tests changed since 85cd5ce? ===
+    (empty above = unchanged)
+    === tests changed since 85cd5ce ===
+     tests/conftest.py    |  38 +++++++
+     tests/test_models.py | 291 +++++++++++++++++++++++++++++++++++++++++++++++++++
+     2 files changed, 329 insertions(+)
+    [0m$ [0m$env:PYTHONPATH="D:\Python Scripts\argumentsimulator"; $probe = "$env:TEMP\t_probe_b.py"; @'
+    import builtins
+    import src.hub as h
+    orig = builtins.input
+    def ki(*a, **k): raise KeyboardInterrupt
+    builtins.input = ki
+    print("_ask on KeyboardInterrupt ->", repr(h._ask("> ")))
+    print("_pause on KeyboardInterrupt ->", repr(h._pause()))
+    builtins.input = orig
+    ans = iter(["9999"]); h.input = lambda *a, **k: next(ans)
+    print("_ask_count('9999') ->", h._ask_count())
+    from types import SimpleNamespace
+    import src.main as m
+    calls=[]; m.generate = lambda count, model=None: calls.append(count)
+    '@ | Set-Content $probe -Encoding utf8; .venv\Scripts\python.exe $probe 2>&1 | Select-Object -Last 6; Remove-Item $probe -ErrorAction SilentlyContinue; Write-Output "=== README lines/sections ==="; (Get-Content README.md | Measure-Object -Line).Lines; Select-String -Path README.md -Pattern "^## " | Select-Object -ExpandProperty Line; Write-Output "=== pyproject deps ==="; Select-String -Path pyproject.toml -Pattern "dependencies|pytest|requires-python|version" | Select-Object -ExpandProperty Line
+    > 
+    _ask on KeyboardInterrupt -> None
+    _pause on KeyboardInterrupt -> False
+    �Cu�ntos agentes? (por defecto 4):
+    _ask_count('9999') -> 9999
+    === README lines/sections ===
+    19
+    ## Install
+    ## Run
+    === pyproject deps ===
+    version = "0.1.0"
+    requires-python = ">=3.10"
+    dependencies = [
+    [project.optional-dependencies]
+    dev = ["pytest>=8"]
+    [tool.pytest.ini_options]
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mGet-ChildItem "$env:TEMP" -Directory -Filter "t_probe_*" -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue; "removed " + $_.FullName }; Write-Output "=== repo state (must be card files only) ==="; git status --porcelain
+    removed C:\Users\MiguelFabra\AppData\Local\Temp\t_probe_r_48d359
+    === repo state (must be card files only) ===
+     M .ai/cards/FEAT-0001-initial/stream.log
+    > gentle-orchestrator · deepseek-v4.1-flash
+
