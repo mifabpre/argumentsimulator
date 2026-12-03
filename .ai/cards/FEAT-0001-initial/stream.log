@@ -1,28 +1,45 @@
-I read the card (`card.json`, `research.md`, empty `plan.md` absent) and the actual code before planning. `plan.md` is written.
+I'll start by reading the card folder and the current repository state.
+pytest 9.2.0 installed. Now the failing test first (T01 scope only).
+RED observed. Now the implementation for T01.
+## T01 — Harness (RQ-01, RQ-03)
 
-**What it contains**
+**Files touched (exactly the step's list):** `pyproject.toml`, `.gitignore`, `src/__main__.py`, `tests/__init__.py`, `tests/test_harness.py`, `README.md`.
 
-- The 7 required sections, all with text: Objective, Requirements, Decisions, Constraints and non-goals, Impacted surface, Risks and open questions, Version and changelog — plus a `## Steps` section, because the implement stage needs steps to execute and there was no other place for them.
-- **33 steps** (`T01`–`T33`), each naming its files and an executable "done when", every one small enough for a single implement run: harness → characterization tests → path/markdown/loading/CLI/interrupt fixes → personas and cast → pipeline/overrides/snapshot/re-run → engine (pairing, schedule, transcript, events, enforced personality) → voting and termination → record v2 and exact replay → debate controller and screen → progress, editor input, hub, Windows I/O, logging/docs.
-- **48 requirements** derived from `research.md` §3, §5, §6, §7, §8 and §9, each phrased as an observable assertion and each carrying the `research.md` anchor it came from. Verified by script: all 48 are cited by at least one step, and no step cites anything else.
+**RED first.** `tests/test_harness.py` was written before the code and run: 1 failed, 1 passed. The failure was real and precise:
 
-**The numbering question — decided, not deferred**
+```
+AssertionError: D:\...\.venv\Scripts\python.exe: No module named src.__main__;
+'src' is a package and cannot be directly executed
+```
 
-`research.md` defines zero numbered requirements (it says so: "Status: analysis only"); its requirements are prose decisions in §8/§9. The stage rule is "every identifier `research.md` defines appears in the plan and no other one does". Blocking a second time on that produces nothing; inventing numbers in the source's numbering scheme breaks the rule. So the plan carries **none of that scheme** (0 regex matches for it) and freezes its own `RQ-01`…`RQ-48` set, each mapped to a research anchor.
+That is `python -m src --help` exiting 1 because `src/` had no `__main__.py`. Honest note: the second case (`import src.main` exposes `main`) passes already — `src/main.py` has had `main()` before this step, so it pins existing behaviour, it did not drive new code.
 
-The cost is stated in the plan and here: **the test stage cannot enumerate requirements from `research.md`** — it must verify `RQ-nn` plus each step's "done when", or return blocked. That is the substitute I could build without editing `research.md`.
+**GREEN.** After adding `src/__main__.py`, the packaging metadata, the ignore rules and the install section:
 
-**Decisions that closed the research's open items** (all recorded in the plan, reversible where it matters): majority label plus a confidence-weighted tally beside it; opposing-stance pairing as the default with a `sequential` switch; persona defaults 5/`logical` with a visible `parameters_defaulted` flag; compaction by deterministic code instead of an extra LLM call; and **no concurrency** — the engine advances one turn per command, which delivers pause/step/contribute without threads and without `prompt_toolkit`.
+```
+..                                                                       [100%]
+2 passed in 0.80s
+```
 
-**Two findings from reading the code, both reflected in the plan**
+- `python -m src --help` → exit code **0** (checked with `Start-Process -PassThru`, not through a PowerShell pipeline: `help exit=0`).
+- `pyproject.toml` parses with `tomllib`: name `argumentsimulator`, version `0.1.0`, `requires-python >=3.10`, deps `opencode-py>=0.8.0,<1` / `pydantic>=2.0,<3`, dev extra `pytest>=8`, `testpaths = ["tests"]`.
+- `pytest` installed into `.venv` as part of the step: `Successfully installed colorama-0.4.6 iniconfig-2.3.1 packaging-26.4 pluggy-1.7.0 pytest-9.2.0` (Python 3.13.3).
+- `--collect-only` sees exactly the two harness tests, nothing else.
+- `git status --porcelain` lists only the six step files (plus the card's own `stream.log`, which is harness noise, not mine).
 
-1. `cast/alvaro.json` already has `assertiveness`, `verbosity`, `emotionality`, `argument_style`; `Persona` (`src/models.py:96-138`) does not, so any save today drops them. T11/T12 must land before any other step writes personas.
-2. `research.md` line references are stale — `src/table.py` has 219 lines while the research cites `table.py:507-533`, and `src/debate.py` has 255 vs `~469`. Steps locate targets by symbol, and a step that cannot find a cited symbol must return blocked rather than guess.
+**Not done, on purpose:** no commit. The card harness owns the per-stage commits on `ai/FEAT-0001-initial`, and the stage contract limits me to the step's files. The `feat/initial` branch the plan mentions does not exist; the harness branch is `ai/FEAT-0001-initial`. Say the word if you want the work-unit commits of the plan made by hand instead.
 
-`.venv` is Python 3.13.3, `pydantic` and `opencode` import, `pytest` is **not installed** — T01 installs it and the plan documents a stdlib `unittest` fallback so the suite stays runnable offline.
+**Delegation:** `rpitd_implementer` is not installed in this runtime (only `f2-performance-engineer` is available), so I implemented the step myself, as the card rules allow.
 
-**Delegation:** `rpitd_planner` is not installed in this runtime (only `f2-performance-engineer` is available), so I did the plan stage inline, as the card rules allow.
+Risk: item 5 — packaging/environment metadata added (`pyproject.toml`), no runtime behaviour changed; the only new runtime path is the `python -m src` entry point, which delegates to the untouched `src.main.main`.
 
 ```json
-{"stage": "plan", "result": "done", "cause": null, "need": "", "evidence": "Wrote .ai/cards/FEAT-0001-initial/plan.md (327 lines) with the 7 required headings plus a Steps section: 33 steps T01-T33, 48 requirements RQ-01..RQ-48 derived from research.md anchors, 0 matches for the S-numbering pattern (research.md defines none, so none were invented; the numbering cost is recorded in Risks). Script check: all 48 RQ cited by at least one step and no step cites an undefined RQ. research.md untouched. Code facts verified: cast/alvaro.json already carries assertiveness/verbosity/emotionality/argument_style while src/models.py Persona (line 96-106) does not; src/table.py is 219 lines and src/debate.py 255, so research.md line refs (table.py:507-533, debate.py:~469) are stale and steps target symbols instead; .venv is Python 3.13.3, pytest missing (ModuleNotFoundError), pydantic and opencode import fine. rpitd_planner not installed in this runtime, so the stage ran inline.", "verdicts": []}
+{
+  "stage": "implement",
+  "result": "done",
+  "cause": null,
+  "need": "",
+  "evidence": "T01 (RQ-01, RQ-03) only. Wrote tests/test_harness.py first; observed RED: 'No module named src.__main__; src is a package and cannot be directly executed', 1 failed 1 passed. Then added src/__main__.py (delegates to src.main.main), pyproject.toml (name argumentsimulator 0.1.0, requires-python >=3.10, opencode-py>=0.8.0,<1, pydantic>=2.0,<3, dev extra pytest>=8, testpaths tests), extended .gitignore (.pytest_cache/, *.egg-info/, runs/, tmp/), tests/__init__.py and README.md install section. Installed pytest into .venv: pytest-9.2.0, pluggy-1.7.0, iniconfig-2.3.1, packaging-26.4, pygments-2.21.0, colorama-0.4.6. GREEN: '..' '2 passed in 0.80s'. Verified separately: 'python -m src --help' exit code 0 via Start-Process -PassThru; pyproject parses with tomllib (toml ok argumentsimulator 0.1.0 >=3.10, deps and dev extra as planned); pytest --collect-only sees exactly tests/test_harness.py::test_src_main_exposes_main and ::test_python_dash_m_src_help_exits_zero; git status --porcelain shows only .gitignore, README.md, pyproject.toml, src/__main__.py, tests/ plus the card's own stream.log. No commit made: the card harness owns per-stage commits on ai/FEAT-0001-initial and the stage limits changes to the step's files. rpitd_implementer not installed in this runtime (only f2-performance-engineer), so the step was implemented inline. Risk: item 5 (packaging metadata only, no runtime behaviour change).",
+  "verdicts": []
+}
 ```

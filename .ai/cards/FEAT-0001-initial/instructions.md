@@ -361,3 +361,312 @@ The cost is stated in the plan and here: **the test stage cannot enumerate requi
     missing:
     > gentle-orchestrator · deepseek-v4.1-flash
 
+## R03 - implement - done
+
+I'll start by reading the card folder and the current repository state.
+pytest 9.2.0 installed. Now the failing test first (T01 scope only).
+RED observed. Now the implementation for T01.
+## T01 — Harness (RQ-01, RQ-03)
+
+**Files touched (exactly the step's list):** `pyproject.toml`, `.gitignore`, `src/__main__.py`, `tests/__init__.py`, `tests/test_harness.py`, `README.md`.
+
+**RED first.** `tests/test_harness.py` was written before the code and run: 1 failed, 1 passed. The failure was real and precise:
+
+```
+AssertionError: D:\...\.venv\Scripts\python.exe: No module named src.__main__;
+'src' is a package and cannot be directly executed
+```
+
+That is `python -m src --help` exiting 1 because `src/` had no `__main__.py`. Honest note: the second case (`import src.main` exposes `main`) passes already — `src/main.py` has had `main()` before this step, so it pins existing behaviour, it did not drive new code.
+
+**GREEN.** After adding `src/__main__.py`, the packaging metadata, the ignore rules and the install section:
+
+```
+..                                                                       [100%]
+2 passed in 0.80s
+```
+
+- `python -m src --help` → exit code **0** (checked with `Start-Process -PassThru`, not through a PowerShell pipeline: `help exit=0`).
+- `pyproject.toml` parses with `tomllib`: name `argumentsimulator`, version `0.1.0`, `requires-python >=3.10`, deps `opencode-py>=0.8.0,<1` / `pydantic>=2.0,<3`, dev extra `pytest>=8`, `testpaths = ["tests"]`.
+- `pytest` installed into `.venv` as part of the step: `Successfully installed colorama-0.4.6 iniconfig-2.3.1 packaging-26.4 pluggy-1.7.0 pytest-9.2.0` (Python 3.13.3).
+- `--collect-only` sees exactly the two harness tests, nothing else.
+- `git status --porcelain` lists only the six step files (plus the card's own `stream.log`, which is harness noise, not mine).
+
+**Not done, on purpose:** no commit. The card harness owns the per-stage commits on `ai/FEAT-0001-initial`, and the stage contract limits me to the step's files. The `feat/initial` branch the plan mentions does not exist; the harness branch is `ai/FEAT-0001-initial`. Say the word if you want the work-unit commits of the plan made by hand instead.
+
+**Delegation:** `rpitd_implementer` is not installed in this runtime (only `f2-performance-engineer` is available), so I implemented the step myself, as the card rules allow.
+
+Risk: item 5 — packaging/environment metadata added (`pyproject.toml`), no runtime behaviour changed; the only new runtime path is the `python -m src` entry point, which delegates to the untouched `src.main.main`.
+
+```json
+{
+  "stage": "implement",
+  "result": "done",
+  "cause": null,
+  "need": "",
+  "evidence": "T01 (RQ-01, RQ-03) only. Wrote tests/test_harness.py first; observed RED: 'No module named src.__main__; src is a package and cannot be directly executed', 1 failed 1 passed. Then added src/__main__.py (delegates to src.main.main), pyproject.toml (name argumentsimulator 0.1.0, requires-python >=3.10, opencode-py>=0.8.0,<1, pydantic>=2.0,<3, dev extra pytest>=8, testpaths tests), extended .gitignore (.pytest_cache/, *.egg-info/, runs/, tmp/), tests/__init__.py and README.md install section. Installed pytest into .venv: pytest-9.2.0, pluggy-1.7.0, iniconfig-2.3.1, packaging-26.4, pygments-2.21.0, colorama-0.4.6. GREEN: '..' '2 passed in 0.80s'. Verified separately: 'python -m src --help' exit code 0 via Start-Process -PassThru; pyproject parses with tomllib (toml ok argumentsimulator 0.1.0 >=3.10, deps and dev extra as planned); pytest --collect-only sees exactly tests/test_harness.py::test_src_main_exposes_main and ::test_python_dash_m_src_help_exits_zero; git status --porcelain shows only .gitignore, README.md, pyproject.toml, src/__main__.py, tests/ plus the card's own stream.log. No commit made: the card harness owns per-stage commits on ai/FEAT-0001-initial and the stage limits changes to the step's files. rpitd_implementer not installed in this runtime (only f2-performance-engineer), so the step was implemented inline. Risk: item 5 (packaging metadata only, no runtime behaviour change).",
+  "verdicts": []
+}
+```
+
+### stderr
+
+    [0m
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m→ [0mRead .ai/cards/FEAT-0001-initial/card.json 
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Get-ChildItem .ai\cards\FEAT-0001-initial | Select-Object Name,Length; Write-Output "--- git ---"; git log --oneline -3; git status --porcelain; git branch --show-current
+    29371ae stage implement starts
+    9edc6cc stage plan done
+    ee8f446 stage plan starts
+     M .ai/cards/FEAT-0001-initial/stream.log
+    ai/FEAT-0001-initial
+    Name            Length
+    ----            ------
+    card.json         1347
+    instructions.md  27857
+    plan.md          34687
+    research.md      24346
+    stream.log           0
+    --- git ---
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; $t = Get-Content ".ai\cards\FEAT-0001-initial\plan.md" -Raw; $i = $t.IndexOf("### T01"); $j = $t.IndexOf("### T02"); $t.Substring($i, $j-$i)
+    ### T01 �?" Harness
+    - Requirements: `RQ-01`, `RQ-03`.
+    - Files: `pyproject.toml` (new; package metadata, `opencode-py>=0.8.0,<1`, `pydantic>=2.0,<3`, dev extra `pytest`, `requires-python = ">=3.10"`), `.gitignore` (extend: `.pytest_cache`, `*.egg-info`, `runs/`, `tmp/`), `src/__main__.py` (new; delegates to `src.main.main`), `tests/__init__.py` (new), `tests/test_harness.py` (new), `README.md` (new, install section only).
+    - Done when: `python -m pytest -q` collects and passes `tests/test_harness.py`, whose cases assert `python -m src --help` exits 0 and `import src.main` exposes `main`. Install `pytest` into `.venv` as part of the step and paste the real output.
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Get-Content .gitignore; Write-Output "--- root files ---"; Get-ChildItem -Force | Select-Object Name; Write-Output "--- src ---"; Get-ChildItem src | Select-Object Name; Write-Output "--- tests? ---"; Test-Path tests
+    # Python
+    __pycache__/
+    *.py[cod]
+    .venv/
+    
+    # Gentle AI / harness metadata
+    .atl/
+    
+    # Runtime artifacts (generated at runtime, not source)
+    cast/
+    situations/
+    debates/
+    --- root files ---
+    
+    Name              
+    ----              
+    .ai               
+    .atl              
+    .git              
+    .venv             
+    cast              
+    debates           
+    situations        
+    src               
+    .gitignore        
+    main.py           
+    requirements.txt  
+    research.md       
+    --- src ---
+    __pycache__       
+    briefing.py       
+    cast_generator.py 
+    debate.py         
+    hub.py            
+    main.py           
+    models.py         
+    opencode_client.py
+    table.py          
+    ui.py             
+    __init__.py       
+    --- tests? ---
+    False
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Select-String -Path src\main.py -Pattern "^def main|^HELP|argparse|parse_args" | Select-Object -First 20; Write-Output "--- tail of main.py ---"; Get-Content src\main.py -Tail 25
+    src\main.py:1:"""argparse CLI entry point for the debate simulator."""
+    src\main.py:5:import argparse
+    src\main.py:88:def cmd_situation_init(args: argparse.Namespace) -> int:
+    src\main.py:129:def cmd_situation_list(args: argparse.Namespace) -> int:
+    src\main.py:144:def cmd_situation_show(args: argparse.Namespace) -> int:
+    src\main.py:163:def cmd_cast_generate(args: argparse.Namespace) -> int:
+    src\main.py:175:def cmd_cast_create(args: argparse.Namespace) -> int:
+    src\main.py:256:def cmd_cast_list(args: argparse.Namespace) -> int:
+    src\main.py:272:def cmd_situation_edit(args: argparse.Namespace) -> int:
+    src\main.py:298:def cmd_situation_private_edit(args: argparse.Namespace) -> int:
+    src\main.py:330:def cmd_cast_edit(args: argparse.Namespace) -> int:
+    src\main.py:391:def cmd_briefing_build(args: argparse.Namespace) -> int:
+    src\main.py:403:def cmd_briefing_show(args: argparse.Namespace) -> int:
+    src\main.py:414:def cmd_debate(args: argparse.Namespace) -> int:
+    src\main.py:430:def cmd_transcript_show(args: argparse.Namespace) -> int:
+    src\main.py:443:def cmd_transcript_list(args: argparse.Namespace) -> int:
+    src\main.py:455:def build_parser() -> argparse.ArgumentParser:
+    src\main.py:456:    parser = argparse.ArgumentParser(
+    src\main.py:534:def main(argv: list[str] | None = None) -> int:
+    src\main.py:545:    args = parser.parse_args(argv)
+    --- tail of main.py ---
+    
+    def main(argv: list[str] | None = None) -> int:
+        _stdout_utf8()
+        ui.init()
+        ensure_dirs()
+        if argv is None:
+            argv = sys.argv[1:]
+        if not argv:
+            from .hub import run_hub
+    
+            return run_hub()
+        parser = build_parser()
+        args = parser.parse_args(argv)
+        if not getattr(args, "func", None):
+            parser.print_help()
+            return 0
+        try:
+            return args.func(args)
+        except KeyboardInterrupt:
+            print("\n[interrupt]")
+            return 130
+    
+    
+    if __name__ == "__main__":
+        raise SystemExit(main())
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; .venv\Scripts\python.exe -m pip install pytest 2>&1 | Select-Object -Last 12
+    Using cached pytest-9.2.0-py3-none-any.whl (411 kB)
+    Using cached pluggy-1.7.0-py3-none-any.whl (27 kB)
+    Using cached colorama-0.4.6-py2.py3-none-any.whl (25 kB)
+    Using cached iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+    Downloading packaging-26.4-py3-none-any.whl (140 kB)
+    Using cached pygments-2.21.0-py3-none-any.whl (1.3 MB)
+    Installing collected packages: pygments, pluggy, packaging, iniconfig, colorama, pytest
+    
+    Successfully installed colorama-0.4.6 iniconfig-2.3.1 packaging-26.4 pluggy-1.7.0 pygments-2.21.0 pytest-9.2.0
+    .venv\Scripts\python.exe : 
+    At line:1 char:43
+    + ... simulator"; .venv\Scripts\python.exe -m pip install pytest 2>&1 | Sel ...
+    +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+        + FullyQualifiedErrorId : NativeCommandError
+     
+    [notice] A new release of pip is available: 26.2.1 -> 26.3
+    [notice] To update, run: D:\Python Scripts\argumentsimulator\.venv\Scripts\python.exe -m pip install --upgrade pip
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m← [0mWrite tests/__init__.py
+    Created file successfully: tests/__init__.py
+    [0m← [0mWrite tests/test_harness.py
+    Created file successfully: tests/test_harness.py
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; .venv\Scripts\python.exe -m pytest -q 2>&1 | Select-Object -Last 25
+    .F                                                                       [100%]
+    ================================== FAILURES ===================================
+    ___________________ test_python_dash_m_src_help_exits_zero ____________________
+    
+        def test_python_dash_m_src_help_exits_zero() -> None:
+            result = subprocess.run(
+                [sys.executable, "-m", "src", "--help"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+        
+    >       assert result.returncode == 0, result.stderr
+    E       AssertionError: D:\Python Scripts\argumentsimulator\.venv\Scripts\python.exe: No module named src.__main__; 'src' is a package and cannot be directly executed
+    E         
+    E       assert 1 == 0
+    E        +  where 1 = CompletedProcess(args=['D:\\Python Scripts\\argumentsimulator\\.venv\\Scripts\\python.exe', '-m', 'src', '--help'], re...lator\\.venv\\Scripts\\python.exe: No module named src.__main__; 'src' is a package and cannot be directly executed\n").returncode
+    
+    tests\test_harness.py:26: AssertionError
+    =========================== short test summary info ===========================
+    FAILED tests/test_harness.py::test_python_dash_m_src_help_exits_zero - Assert...
+    1 failed, 1 passed in 0.38s
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m← [0mWrite src/__main__.py
+    Created file successfully: src/__main__.py
+    [0m← [0mWrite pyproject.toml
+    Created file successfully: pyproject.toml
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m← [0mWrite README.md
+    Created file successfully: README.md
+    [0m← [0mEdit .gitignore
+    Index: .gitignore
+    ===================================================================
+    --- .gitignore
+    +++ .gitignore
+    @@ -1,8 +1,10 @@
+     # Python
+     __pycache__/
+     *.py[cod]
+     .venv/
+    +.pytest_cache/
+    +*.egg-info/
+     
+     # Gentle AI / harness metadata
+     .atl/
+     
+    
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m← [0mEdit .gitignore
+    Index: .gitignore
+    ===================================================================
+    --- .gitignore
+    +++ .gitignore
+    @@ -10,5 +10,7 @@
+     
+     # Runtime artifacts (generated at runtime, not source)
+     cast/
+     situations/
+    -debates/
+    \ No newline at end of file
+    +debates/
+    +runs/
+    +tmp/
+    \ No newline at end of file
+    
+    [0m← [0mEdit README.md
+    Index: README.md
+    ===================================================================
+    --- README.md
+    +++ README.md
+    @@ -18,9 +18,9 @@
+     ## Run
+     
+     ```powershell
+     .venv\Scripts\python.exe -m src --help
+    -.
+    +```
+     
+     The suite runs with:
+     
+     ```powershell
+    
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; .venv\Scripts\python.exe -m pytest -q 2>&1 | Select-Object -Last 15; Write-Output "--- help ---"; .venv\Scripts\python.exe -m src --help 2>&1 | Select-Object -First 8; Write-Output "exit=$LASTEXITCODE"
+    ..                                                                       [100%]
+    2 passed in 0.80s
+    --- help ---
+    usage: main.py [-h] {situation,cast,briefing,debate,transcript} ...
+    
+    Simulador de debates con IA: discusiones multiagente orquestadas por una
+    persona.
+    
+    positional arguments:
+      {situation,cast,briefing,debate,transcript}
+        situation           crear e inspeccionar situaciones
+    exit=-1
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; $r = Start-Process -FilePath ".venv\Scripts\python.exe" -ArgumentList "-m","src","--help" -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$env:TEMP\h.txt"; "help exit=$($r.ExitCode)"; .venv\Scripts\python.exe -c "import tomllib;d=tomllib.load(open('pyproject.toml','rb'));print('toml ok', d['project']['name'], d['project']['version'], d['project']['requires-python']);print('deps', d['project']['dependencies']);print('dev', d['project']['optional-dependencies']);print('pytest opts', d['tool']['pytest']['ini_options'])"; Write-Output "--- tests collected ---"; .venv\Scripts\python.exe -m pytest -q --collect-only 2>&1 | Select-Object -Last 5; Write-Output "--- git status ---"; git status --porcelain
+    help exit=0
+    toml ok argumentsimulator 0.1.0 >=3.10
+    deps ['opencode-py>=0.8.0,<1', 'pydantic>=2.0,<3']
+    dev {'dev': ['pytest>=8']}
+    pytest opts {'testpaths': ['tests']}
+    --- tests collected ---
+    tests/test_harness.py::test_src_main_exposes_main
+    tests/test_harness.py::test_python_dash_m_src_help_exits_zero
+    
+    2 tests collected in 0.01s
+    --- git status ---
+     M .ai/cards/FEAT-0001-initial/stream.log
+     M .gitignore
+    ?? README.md
+    ?? pyproject.toml
+    ?? src/__main__.py
+    ?? tests/
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m→ [0mRead README.md 
+    > gentle-orchestrator · deepseek-v4.1-flash
+
