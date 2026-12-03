@@ -1,0 +1,22 @@
+{
+  "id": "FEAT-0001",
+  "title": "initial",
+  "slug": "initial",
+  "folder": "FEAT-0001-initial",
+  "state": "en curso",
+  "stage": "plan",
+  "attempt": 0,
+  "prompt": "start the project following the research.md",
+  "research_source": "research.md",
+  "agent": "rpitd-claude",
+  "documents": {
+    "research.md": "c0611f1c5c92da8516ac78c3bf236618a010ed0e7f47b4105ef7a4b4a6d09852"
+  },
+  "transitions": [],
+  "blocked": null,
+  "close": null,
+  "flags": {
+    "context_truncated": false
+  },
+  "started_at": "2026-12-03T15:56:46"
+}

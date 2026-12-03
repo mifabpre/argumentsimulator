@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Gentle AI / harness metadata
+.atl/
+
+# Runtime artifacts (generated at runtime, not source)
+cast/
+situations/
+debates/

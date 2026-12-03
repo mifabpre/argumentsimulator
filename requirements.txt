@@ -1,0 +1,2 @@
+opencode-py>=0.8.0
+pydantic>=2.0
