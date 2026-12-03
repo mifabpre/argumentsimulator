@@ -1,0 +1,28 @@
+I read the card (`card.json`, `research.md`, empty `plan.md` absent) and the actual code before planning. `plan.md` is written.
+
+**What it contains**
+
+- The 7 required sections, all with text: Objective, Requirements, Decisions, Constraints and non-goals, Impacted surface, Risks and open questions, Version and changelog — plus a `## Steps` section, because the implement stage needs steps to execute and there was no other place for them.
+- **33 steps** (`T01`–`T33`), each naming its files and an executable "done when", every one small enough for a single implement run: harness → characterization tests → path/markdown/loading/CLI/interrupt fixes → personas and cast → pipeline/overrides/snapshot/re-run → engine (pairing, schedule, transcript, events, enforced personality) → voting and termination → record v2 and exact replay → debate controller and screen → progress, editor input, hub, Windows I/O, logging/docs.
+- **48 requirements** derived from `research.md` §3, §5, §6, §7, §8 and §9, each phrased as an observable assertion and each carrying the `research.md` anchor it came from. Verified by script: all 48 are cited by at least one step, and no step cites anything else.
+
+**The numbering question — decided, not deferred**
+
+`research.md` defines zero numbered requirements (it says so: "Status: analysis only"); its requirements are prose decisions in §8/§9. The stage rule is "every identifier `research.md` defines appears in the plan and no other one does". Blocking a second time on that produces nothing; inventing numbers in the source's numbering scheme breaks the rule. So the plan carries **none of that scheme** (0 regex matches for it) and freezes its own `RQ-01`…`RQ-48` set, each mapped to a research anchor.
+
+The cost is stated in the plan and here: **the test stage cannot enumerate requirements from `research.md`** — it must verify `RQ-nn` plus each step's "done when", or return blocked. That is the substitute I could build without editing `research.md`.
+
+**Decisions that closed the research's open items** (all recorded in the plan, reversible where it matters): majority label plus a confidence-weighted tally beside it; opposing-stance pairing as the default with a `sequential` switch; persona defaults 5/`logical` with a visible `parameters_defaulted` flag; compaction by deterministic code instead of an extra LLM call; and **no concurrency** — the engine advances one turn per command, which delivers pause/step/contribute without threads and without `prompt_toolkit`.
+
+**Two findings from reading the code, both reflected in the plan**
+
+1. `cast/alvaro.json` already has `assertiveness`, `verbosity`, `emotionality`, `argument_style`; `Persona` (`src/models.py:96-138`) does not, so any save today drops them. T11/T12 must land before any other step writes personas.
+2. `research.md` line references are stale — `src/table.py` has 219 lines while the research cites `table.py:507-533`, and `src/debate.py` has 255 vs `~469`. Steps locate targets by symbol, and a step that cannot find a cited symbol must return blocked rather than guess.
+
+`.venv` is Python 3.13.3, `pydantic` and `opencode` import, `pytest` is **not installed** — T01 installs it and the plan documents a stdlib `unittest` fallback so the suite stays runnable offline.
+
+**Delegation:** `rpitd_planner` is not installed in this runtime (only `f2-performance-engineer` is available), so I did the plan stage inline, as the card rules allow.
+
+```json
+{"stage": "plan", "result": "done", "cause": null, "need": "", "evidence": "Wrote .ai/cards/FEAT-0001-initial/plan.md (327 lines) with the 7 required headings plus a Steps section: 33 steps T01-T33, 48 requirements RQ-01..RQ-48 derived from research.md anchors, 0 matches for the S-numbering pattern (research.md defines none, so none were invented; the numbering cost is recorded in Risks). Script check: all 48 RQ cited by at least one step and no step cites an undefined RQ. research.md untouched. Code facts verified: cast/alvaro.json already carries assertiveness/verbosity/emotionality/argument_style while src/models.py Persona (line 96-106) does not; src/table.py is 219 lines and src/debate.py 255, so research.md line refs (table.py:507-533, debate.py:~469) are stale and steps target symbols instead; .venv is Python 3.13.3, pytest missing (ModuleNotFoundError), pydantic and opencode import fine. rpitd_planner not installed in this runtime, so the stage ran inline.", "verdicts": []}
+```
