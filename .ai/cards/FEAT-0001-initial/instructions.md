@@ -1847,3 +1847,220 @@ Warning: no output for 15 minutes
      M .ai/cards/FEAT-0001-initial/stream.log
     > gentle-orchestrator · deepseek-v4.1-flash
 
+## R06 - implement - done
+
+I'll start by reading the card folder — the files are my only memory here.
+T01 is committed. Now let me read the exact T02 spec and the files it names.
+Behavior confirmed. Now writing the two files the step names.
+Full suite green. Let me record the one non-obvious decision before I report.
+## Implement — T02 (Pin the model layer)
+
+**Step done:** `T02 — Pin the model layer` (`RQ-02`). No other step touched.
+
+**Files changed (only the two the step names):**
+- `tests/conftest.py` — new; shared fixtures only: `repo_root` (session-scoped) and a `persona_payload` factory.
+- `tests/test_models.py` — new; 61 characterization tests.
+
+**What is pinned**
+- `normalize_stance`: the 9 exact aliases, case/accent/whitespace folding, phrases inside longer text, and the `abstencion` fallback for `""`, `None`, prose and non-strings.
+- `display_stance`: only restores the accent, stored token untouched.
+- `coerce_confidence`: clamping, float rounding, digits inside strings, `None`/`bool` → default.
+- `Stance`: defaults and lenient payload (list → joined argument, `None` → empty, alias → canonical, unknown vocabulary → `abstencion`).
+- `AgentBriefing`, `Turn`, `Vote`, `DebateRecord`: defaults when keys are missing, plus loose-payload normalization.
+- `Persona`: defaults, required-field `ValidationError`, text cleaning and `;`/newline list splitting, and today's `persuasibility` coercion numbers.
+
+**Known-broken pin, as the step requires:** `test_out_of_range_persuasibility_is_reported` is `xfail(strict=True)` with the reason `Known-broken until T11 (RQ-12): …must warn instead of a silent substitution`. `--runxfail` proves the body really fails today (`CaptureResult(out='', err='')`), so T11 must remove that single marker.
+
+**Real test result**
+```
+python -m pytest -q
+61 passed, 1 xfailed in 0.93s          exit 0
+```
+`-rx` confirms the xfail is the T11/RQ-12 pin, not a stray skip. `git status` shows only `tests/conftest.py` and `tests/test_models.py` (plus the pipeline's `stream.log`); `src/` is untouched, and `research.md` / `plan.md` were not edited.
+
+Next step in the plan is T02's successor, `T03 — Pin the engine and persistence seams`.
+
+```json
+{
+  "stage": "implement",
+  "result": "done",
+  "cause": null,
+  "need": "",
+  "evidence": "Plan step T02 (RQ-02) completed; nothing else touched. Created tests/conftest.py (repo_root session fixture + persona_payload factory) and tests/test_models.py (61 tests) pinning today's lenient model normalization: normalize_stance aliases ('a favor','favor','in favor','en contra','contra','against','abstencion','abstention','abstain'), case/accent/whitespace folding, substring matches inside longer text ('estoy EN CONTRA de eso' -> 'en contra') and the abstencion fallback for '', None, 'no lo se', 42; display_stance accent restore; coerce_confidence clamping (150->100, -20->0, 65.5->66, '72%'->72, None/True/False->50); Stance defaults {stance:'abstencion',confidence:50,argument:'',reaction:''} and loose payload (stance='favor'->'a favor', confidence='88'->88, argument list->joined, reaction=None->''); AgentBriefing/Turn/Vote/DebateRecord defaults with missing keys and loose payloads; Persona defaults, required-field ValidationError (missing name+archetype), ';'/newline list splitting and today's persuasibility coercion (99->10, -3->0, 7.6->8, '7'->7, 'high'->5, True->5, None->5). Known-broken pin: tests/test_models.py::test_out_of_range_persuasibility_is_reported is xfail(strict=True) with reason 'Known-broken until T11 (RQ-12)'; `pytest --runxfail -k out_of_range` fails on 'CaptureResult(out=\\'\\', err=\\'\\')', proving the pinned body genuinely fails today and T11 must remove the marker. Suite: `.venv\\Scripts\\python.exe -m pytest -q` => '61 passed, 1 xfailed in 0.93s', exit 0; `-rx` names the T11/RQ-12 xfail. Files touched: only tests/conftest.py and tests/test_models.py (git status: '?? tests/conftest.py', '?? tests/test_models.py', plus the pipeline's ' M .ai/cards/FEAT-0001-initial/stream.log'); src/ unchanged and research.md/plan.md not edited. Note: the rpitd_implementer subagent is not installed in this runtime (only f2-performance-engineer is available), so the step ran inline.",
+  "verdicts": []
+}
+```
+
+### stderr
+
+    [0m
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mGet-ChildItem "D:\Python Scripts\argumentsimulator\.ai\cards\FEAT-0001-initial" | Select-Object Name,Length,LastWriteTime
+    Name            Length LastWriteTime      
+    ----            ------ -------------      
+    card.json         2109 03/12/2026 17:06:04
+    instructions.md 113929 03/12/2026 17:04:23
+    plan.md          34687 03/12/2026 16:01:48
+    research.md      24346 03/12/2026 15:56:26
+    stream.log           0 03/12/2026 17:06:04
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; git log --oneline -8; Write-Output "=== status ==="; git status --porcelain; Write-Output "=== branch ==="; git rev-parse --abbrev-ref HEAD
+    312b42c stage implement starts
+    edf6ea6 stage test blocked
+    acd71ab stage test starts
+    85cd5ce stage implement done
+    29371ae stage implement starts
+    9edc6cc stage plan done
+    ee8f446 stage plan starts
+    === status ===
+     M .ai/cards/FEAT-0001-initial/stream.log
+    === branch ===
+    ai/FEAT-0001-initial
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Write-Output "=== T02 section ==="; Select-String -Path .ai\cards\FEAT-0001-initial\plan.md -Pattern "### T02" -Context 0,10 | ForEach-Object { $_.Line; $_.Context.PostContext }
+    === T02 section ===
+    ### T02 - Pin the model layer
+    - Requirements: `RQ-02`.
+    - Files: `tests/test_models.py` (new), `tests/conftest.py` (new; shared fixtures only).
+    - Done when: the suite pins lenient normalization of LLM payloads (stance aliases, confidence clamping, missing keys), `Persona` validation as it behaves today (including the silent `persuasibility` substitution, marked as known-broken with the step that fixes it) and `Stance` defaults; `python -m pytest -q` passes with the pinned assertions.
+    
+    ### T03 - Pin the engine and persistence seams
+    - Requirements: `RQ-02`.
+    - Files: `tests/test_opencode_client.py` (new), `tests/test_debate.py` (new), `tests/conftest.py` (edit; fake runtime protocol and a temp-directory fixture).
+    - Done when: tests pin JSON extraction from fenced/prose-wrapped model output, `next_speaker` order, `aggregate_outcome` labels, transcript rendering and a save/load round-trip; current defects (`find_latest_record` prefix match, second-resolution collisions, `KeyError` on a missing vote slug) are pinned as `xfail(strict=True)` with the step that fixes each; suite passes.
+    
+    ### T04 - Path safety
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Get-ChildItem -Recurse -File -Filter *.py | Where-Object { $_.FullName -notmatch '\\\.venv\\|__pycache__' } | Select-Object FullName,Length | Format-Table -AutoSize; Write-Output "=== tests ==="; Get-ChildItem tests -File | Select-Object Name,Length
+    FullName                                                   Length
+    --------                                                   ------
+    D:\Python Scripts\argumentsimulator\main.py                   197
+    D:\Python Scripts\argumentsimulator\src\briefing.py          6430
+    D:\Python Scripts\argumentsimulator\src\cast_generator.py    5011
+    D:\Python Scripts\argumentsimulator\src\debate.py            8496
+    D:\Python Scripts\argumentsimulator\src\hub.py              14851
+    D:\Python Scripts\argumentsimulator\src\main.py             20368
+    D:\Python Scripts\argumentsimulator\src\models.py            6830
+    D:\Python Scripts\argumentsimulator\src\opencode_client.py  14135
+    D:\Python Scripts\argumentsimulator\src\table.py             8515
+    D:\Python Scripts\argumentsimulator\src\ui.py                4356
+    D:\Python Scripts\argumentsimulator\src\__init__.py          1039
+    D:\Python Scripts\argumentsimulator\src\__main__.py           157
+    D:\Python Scripts\argumentsimulator\tests\test_harness.py     623
+    D:\Python Scripts\argumentsimulator\tests\__init__.py          40
+    
+    
+    === tests ===
+    
+    Name            Length
+    ----            ------
+    test_harness.py    623
+    __init__.py         40
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m→ [0mRead tests/test_harness.py 
+    [0m→ [0mRead src/models.py 
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; $env:PYTHONPATH="D:\Python Scripts\argumentsimulator"; .venv\Scripts\python.exe -c @"
+    from src.models import *
+    print('normalize', [normalize_stance(v) for v in ['A FAVOR','Favor','in favor','en contra','Contra','against','abstencion','abstention','abstain','',None,'no lo se','estoy EN CONTRA de eso', 'abstención']])
+    print('coerce', [coerce_confidence(v) for v in [0,50,100,150,-20,65.4,'72%','high',None,True,False]])
+    print('stance defaults', Stance().model_dump())
+    print('stance full', Stance(stance='favor', confidence='88', argument=['a','b'], reaction=None).model_dump())
+    print('persona defaults', Persona(slug='s',name='n',archetype='a').model_dump())
+    print('pers 99', Persona(slug='s',name='n',archetype='a',persuasibility=99).persuasibility)
+    print('pers high', Persona(slug='s',name='n',archetype='a',persuasibility='high').persuasibility)
+    print('pers True', Persona(slug='s',name='n',archetype='a',persuasibility=True).persuasibility)
+    print('pers 7.6', Persona(slug='s',name='n',archetype='a',persuasibility=7.6).persuasibility)
+    print('briefing defaults', AgentBriefing(persona=Persona(slug='s',name='n',archetype='a')).model_dump())
+    print('briefing payload', AgentBriefing(persona={'slug':'s','name':'n','archetype':'a'}, initial_stance='FAVOR', initial_confidence='90', opinion='  hola  ').model_dump())
+    print('vote', Vote(agent='a', choice='en contra', note=' x ').model_dump())
+    print('turn', Turn(speaker='a', stance={'stance':'favor'}).model_dump())
+    "@
+    normalize ['a favor', 'a favor', 'a favor', 'en contra', 'en contra', 'en contra', 'abstencion', 'abstencion', 'abstencion', 'abstencion', 'abstencion', 'abstencion', 'en contra', 'abstencion']
+    coerce [0, 50, 100, 100, 0, 65, 72, 50, 50, 50, 50]
+    stance defaults {'stance': 'abstencion', 'confidence': 50, 'argument': '', 'reaction': ''}
+    stance full {'stance': 'a favor', 'confidence': 88, 'argument': 'a\nb', 'reaction': ''}
+    persona defaults {'slug': 's', 'name': 'n', 'archetype': 'a', 'values': [], 'persuasibility': 5, 'speaking_style': '', 'red_lines': [], 'background': ''}
+    pers 99 10
+    pers high 5
+    pers True 5
+    pers 7.6 8
+    briefing defaults {'persona': {'slug': 's', 'name': 'n', 'archetype': 'a', 'values': [], 'persuasibility': 5, 'speaking_style': '', 'red_lines': [], 'background': ''}, 'opinion': '', 'private_knowledge': '', 'initial_stance': 'abstencion', 'initial_confidence': 50}
+    briefing payload {'persona': {'slug': 's', 'name': 'n', 'archetype': 'a', 'values': [], 'persuasibility': 5, 'speaking_style': '', 'red_lines': [], 'background': ''}, 'opinion': 'hola', 'private_knowledge': '', 'initial_stance': 'a favor', 'initial_confidence': 90}
+    vote {'agent': 'a', 'choice': 'en contra', 'note': 'x'}
+    turn {'round': 1, 'speaker': 'a', 'stance': {'stance': 'a favor', 'confidence': 50, 'argument': '', 'reaction': ''}}
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Get-Content tests\__init__.py; Write-Output "=== pytest ==="; .venv\Scripts\python.exe -m pytest -q 2>&1 | Select-Object -Last 4
+    """Test suite for argumentsimulator."""
+    === pytest ===
+    ..                                                                       [100%]
+    2 passed in 0.79s
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; $env:PYTHONPATH="D:\Python Scripts\argumentsimulator"; .venv\Scripts\python.exe -c @"
+    import json,pathlib
+    from src.models import Persona
+    p=Persona(slug='  S  ',name='N',archetype='A',values='x; y\n\nz',red_lines='r1;r2')
+    print('clean', p.slug, p.values, p.red_lines)
+    try:
+        Persona(slug='s')
+    except Exception as e:
+        print('missing ->', type(e).__name__, len(e.errors()))
+    src=json.loads(pathlib.Path('cast/alvaro.json').read_text(encoding='utf-8'))
+    keys=[k for k in ('assertiveness','verbosity','emotionality','argument_style') if k in src]
+    pa=Persona.model_validate(src)
+    print('extra accepted silently:', pa.model_dump().keys())
+    print('new params preserved:', [k for k in ('assertiveness','verbosity','emotionality','argument_style') if k in pa.model_dump()])
+    print('input had them:', keys)
+    "@
+    clean S ['x', 'y', 'z'] ['r1', 'r2']
+    missing -> ValidationError 2
+    extra accepted silently: dict_keys(['slug', 'name', 'archetype', 'values', 'persuasibility', 'speaking_style', 'red_lines', 'background'])
+    new params preserved: []
+    input had them: ['assertiveness', 'verbosity', 'emotionality', 'argument_style']
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; git --no-pager show --stat --oneline 85cd5ce | Select-Object -First 15; Write-Output "=== 312b42c ==="; git --no-pager show --stat --oneline 312b42c | Select-Object -First 10
+    85cd5ce stage implement done
+     .ai/cards/FEAT-0001-initial/card.json       |  17 +-
+     .ai/cards/FEAT-0001-initial/instructions.md | 309 ++++++++++++++++++++++++++++
+     .ai/cards/FEAT-0001-initial/stream.log      |  47 +++--
+     .gitignore                                  |   6 +-
+     README.md                                   |  28 +++
+     pyproject.toml                              |  23 +++
+     src/__main__.py                             |   8 +
+     tests/__init__.py                           |   1 +
+     tests/test_harness.py                       |  27 +++
+     9 files changed, 447 insertions(+), 19 deletions(-)
+    === 312b42c ===
+    312b42c stage implement starts
+     .ai/cards/FEAT-0001-initial/card.json | 14 +++++---------
+     1 file changed, 5 insertions(+), 9 deletions(-)
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m← [0mWrite tests/conftest.py
+    Created file successfully: tests/conftest.py
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m← [0mWrite tests/test_models.py
+    Created file successfully: tests/test_models.py
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; .venv\Scripts\python.exe -m pytest -q 2>&1 | Select-Object -Last 15; Write-Output "=== exit=$LASTEXITCODE ==="
+    .............................................................x           [100%]
+    61 passed, 1 xfailed in 0.93s
+    === exit=0 ===
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m$ [0mcd "D:\Python Scripts\argumentsimulator"; Write-Output "=== xfail reason ==="; .venv\Scripts\python.exe -m pytest tests/test_models.py -q -rx 2>&1 | Select-Object -Last 6; Write-Output "=== proof the pinned body really fails (runxfail) ==="; .venv\Scripts\python.exe -m pytest tests/test_models.py -q --runxfail -k out_of_range 2>&1 | Select-Object -Last 6; Write-Output "=== changed files ==="; git status --porcelain
+    === xfail reason ===
+    ...........................................................x             [100%]
+    =========================== short test summary info ===========================
+    XFAIL tests/test_models.py::test_out_of_range_persuasibility_is_reported - Known-broken until T11 (RQ-12): an out-of-range or invalid persona parameter must produce a visible warning instead of a silent substitution
+    59 passed, 1 xfailed in 0.23s
+    === proof the pinned body really fails (runxfail) ===
+    E        +  and   '' = CaptureResult(out='', err='').err
+    
+    tests\test_models.py:291: AssertionError
+    =========================== short test summary info ===========================
+    FAILED tests/test_models.py::test_out_of_range_persuasibility_is_reported - A...
+    1 failed, 59 deselected in 0.17s
+    === changed files ===
+     M .ai/cards/FEAT-0001-initial/stream.log
+    ?? tests/conftest.py
+    ?? tests/test_models.py
+    > gentle-orchestrator · deepseek-v4.1-flash
+    [0m⚙ [0mexecute {"code":"const r = await tools.engram.mem_save({\n  title: \"Pinned model layer with characterization tests (FEAT-0001 T02)\",\n  type: \"pattern\",\n  scope: \"project\",\n  topic_key: \"argumentsimulator/tests/model-layer-pins\",\n  content: \"What: Added tests/conftest.py (repo_root + persona_payload factory) and tests/test_models.py pinning today's lenient normalization: normalize_stance aliases/substrings/fallback, coerce_confidence clamping, Stance/AgentBriefing/Turn/Vote/DebateRecord defaults and loose payloads, Persona text/list cleaning and persuasibility coercion.\\nWhy: Plan step T02 (RQ-02) is the safety net before the debate redesign.\\nWhere: tests/conftest.py, tests/test_models.py. 61 passed, 1 xfailed.\\nLearned: Exactly one known-broken pin is xfail(strict=True) in test_models - the silent persuasibility substitution, fixed by T11. Asserting the extra persona parameter keys (assertiveness/verbosity/emotionality/argument_style) being dropped was left to T12's persona round-trip test on purpose, so T11 only has one marker to remove.\"\n});\nreturn JSON.stringify(r).slice(0, 300);\n"} 
+    > gentle-orchestrator · deepseek-v4.1-flash
+

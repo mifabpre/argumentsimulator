@@ -3,8 +3,8 @@
   "title": "initial",
   "slug": "initial",
   "folder": "FEAT-0001-initial",
-  "state": "en curso",
-  "stage": "implement",
+  "state": "activa",
+  "stage": "test",
   "attempt": 0,
   "prompt": "start the project following the research.md",
   "research_source": "research.md",
@@ -12,7 +12,7 @@
   "documents": {
     "research.md": "c0611f1c5c92da8516ac78c3bf236618a010ed0e7f47b4105ef7a4b4a6d09852",
     "plan.md": "f91d88c7f6bd8f5cab9b7e026a05cfb30468db83a5a574f08739df907d8e652f",
-    "instructions.md": "99baf189a2c913296447a54556b28b9b6faaab99acb77ade563a45214d2b6820"
+    "instructions.md": "1530c730577c77206c6bdf8466e5741a211f0d77ab092682944dc199d9b27f57"
   },
   "transitions": [
     {
@@ -66,6 +66,17 @@
       "result": "blocked",
       "cause": null,
       "date": "2026-12-03T17:04:23",
+      "guarantee": "enforced",
+      "isolation": "none",
+      "exit_code": 0
+    },
+    {
+      "round": "R06",
+      "stage": "implement",
+      "attempt": 1,
+      "result": "done",
+      "cause": null,
+      "date": "2026-12-03T17:08:00",
       "guarantee": "enforced",
       "isolation": "none",
       "exit_code": 0
