@@ -12,6 +12,7 @@ from ...storage.paths import DataLayout
 from ..input import Cancelled, resolve_editor
 from ..render import persona_table
 from .cast_screen import duplicate_flow, edit_flow
+from .compare_screen import compare_flow
 from .context import Context, guarded
 from .replay_screen import replay_screen
 from .situation_screen import duplicate_situation
@@ -102,6 +103,7 @@ def tools_menu(ctx: Context) -> None:
                     ("duplicars", "Duplicar una situación"),
                     ("debates", "Ver todos los debates (incluidos los antiguos)"),
                     ("repetir", "Repetir un debate guardado"),
+                    ("comparar", "Comparar dos debates"),
                     ("migrar", "Migrar situaciones antiguas"),
                     ("ajustes", "Ajustes (modelo, editor, carpeta de datos)"),
                 ],
@@ -116,6 +118,7 @@ def tools_menu(ctx: Context) -> None:
             "duplicars": lambda: duplicate_situation(ctx),
             "debates": lambda: list_debates(ctx),
             "repetir": lambda: replay_any(ctx),
+            "comparar": lambda: compare_flow(ctx),
             "migrar": lambda: run_migration(ctx),
             "ajustes": lambda: show_settings(ctx),
         }

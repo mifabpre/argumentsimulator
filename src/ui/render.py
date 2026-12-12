@@ -6,6 +6,7 @@ event log) so the debate screen only draws it; the engine knows nothing about re
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 from collections import deque
@@ -24,7 +25,8 @@ from ..domain.debate import DebateRecord, Outcome, Vote
 from ..domain.events import Event
 from ..domain.relations import Relation, RelationSet, kind_label
 from ..domain.stance import display_stance
-from ..engine.replay import END_REASON_ES, describe_event
+from ..engine.compare import DebateComparison, FieldDiff, TrajectoryStep, counts_text
+from ..engine.replay import END_REASON_ES, STATUS_ES, describe_event
 from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
 from .console import MODERATOR_STYLE, THEME, agent_styles
 
@@ -205,6 +207,144 @@ def record_red_flags(record: DebateRecord) -> list[str]:
             where = flag.text or "(número no válido)"
             lines.append(f"{names.get(turn.agent, turn.agent)} ({turn.discussion_id}): {where}")
     return lines
+
+
+# --------------------------------------------------------------------------- compare
+
+
+def _compare_table(title: str) -> Table:
+    table = Table(title=title, box=box.SIMPLE_HEAD, title_justify="left")
+    table.add_column("Campo")
+    table.add_column("Debate A")
+    table.add_column("Debate B")
+    return table
+
+
+def _compare_row(
+    table: Table, label: Text | str, left: str, right: str, show_all: bool, differs: bool | None = None
+) -> bool:
+    """Add a row when it differs (or ``show_all``). Differences use the ``warn`` style. Returns whether it was added."""
+    if differs is None:
+        differs = left != right
+    if not differs and not show_all:
+        return False
+    field_cell = Text("≠ " if differs and show_all else ("  " if show_all else ""))
+    field_cell.append_text(label if isinstance(label, Text) else Text(label))
+    style = "warn" if differs else ""
+    table.add_row(field_cell, Text(left, style=style), Text(right, style=style))
+    return True
+
+
+def _diff_label(row: FieldDiff, names: Mapping[str, str], styles: Mapping[str, str]) -> Text:
+    if not row.agent:
+        return Text(row.path)
+    text = agent_name_text(names.get(row.agent, row.agent), styles.get(row.agent))
+    text.append(f" · {row.path}")
+    return text
+
+
+def _agent_label(agent: str, names: Mapping[str, str], styles: Mapping[str, str], path: str) -> Text:
+    return _diff_label(FieldDiff(path, "", "", agent), names, styles)
+
+
+def _section(
+    title: str,
+    rows: Sequence[FieldDiff],
+    names: Mapping[str, str],
+    styles: Mapping[str, str],
+    show_all: bool,
+) -> list[RenderableType]:
+    table = _compare_table(title)
+    added = sum(_compare_row(table, _diff_label(row, names, styles), row.left, row.right, show_all) for row in rows)
+    return [table] if added else [Text(f"{title}: sin diferencias.", style="hint")]
+
+
+def _trajectory_text(steps: Sequence[TrajectoryStep]) -> str:
+    return " → ".join(step.labelled for step in steps) if steps else "sin datos"
+
+
+def _names_text(slugs: Sequence[str], names: Mapping[str, str], styles: Mapping[str, str]) -> Text:
+    text = Text()
+    for index, slug in enumerate(slugs):
+        if index:
+            text.append(", ")
+        text.append_text(agent_name_text(names.get(slug, slug), styles.get(slug)))
+    return text
+
+
+def comparison_tables(
+    comparison: DebateComparison, styles: Mapping[str, str], show_all: bool = False
+) -> list[RenderableType]:
+    """The comparison as ``Campo · Debate A · Debate B`` tables. Only rows that differ unless ``show_all``.
+
+    ``styles`` maps slug -> agent style (the cast order of debate A, see ``agent_styles``).
+    """
+    c = comparison
+    names = c.names
+    out: list[RenderableType] = [
+        Text(f"Debate A: {c.left_id}  ({STATUS_ES.get(c.status_left, c.status_left)})"),
+        Text(f"Debate B: {c.right_id}  ({STATUS_ES.get(c.status_right, c.status_right)})"),
+        Text(f"Semilla (solo informativo): A {c.seed[0]} · B {c.seed[1]}", style="hint"),
+        Text(""),
+    ]
+    out += _section("Configuración", [*c.config_diffs, *(c.config_same if show_all else [])], names, styles, show_all)
+
+    if c.agents_only_left or c.agents_only_right:
+        table = Table(title="Agentes que no están en los dos debates", box=box.SIMPLE_HEAD, title_justify="left")
+        table.add_column("Solo en")
+        table.add_column("Agentes")
+        if c.agents_only_left:
+            table.add_row("Debate A", _names_text(c.agents_only_left, names, styles))
+        if c.agents_only_right:
+            table.add_row("Debate B", _names_text(c.agents_only_right, names, styles))
+        out.append(table)
+    elif show_all:
+        out.append(Text("Agentes: los mismos en los dos debates.", style="hint"))
+
+    out += _section("Briefing", [*c.briefing_diffs, *(c.briefing_same if show_all else [])], names, styles, show_all)
+    out += _section("Overrides", [*c.override_diffs, *(c.override_same if show_all else [])], names, styles, show_all)
+    if c.relation_diffs or c.relation_same:
+        out += _section("Relaciones", [*c.relation_diffs, *(c.relation_same if show_all else [])], names, styles, show_all)
+
+    result = _compare_table("Resultado")
+    left_o, right_o = c.outcome_left, c.outcome_right
+    added = _compare_row(
+        result, "Estado", STATUS_ES.get(c.status_left, c.status_left), STATUS_ES.get(c.status_right, c.status_right), show_all
+    )
+    added |= _compare_row(result, "Resultado oficial", left_o.label, right_o.label, show_all)
+    added |= _compare_row(result, "Recuento", counts_text(left_o.counts), counts_text(right_o.counts), show_all)
+    added |= _compare_row(
+        result, "Ponderado (solo informativo)", counts_text(left_o.weighted), counts_text(right_o.weighted), show_all
+    )
+    out.append(result if added else Text("Resultado: sin diferencias.", style="hint"))
+    out += _section("Votos", c.votes, names, styles, show_all)
+
+    agent_tables = 0
+    for agent in c.agents:
+        table = _compare_table("")
+        label = functools.partial(_agent_label, agent.agent, names, styles)
+        for row in [*agent.param_diffs, *(agent.param_same if show_all else [])]:
+            _compare_row(table, label(row.path), row.left, row.right, show_all)
+        _compare_row(
+            table, label("trayectoria"), _trajectory_text(agent.trajectory_left), _trajectory_text(agent.trajectory_right), show_all
+        )
+        _compare_row(
+            table, label("cambios de postura"), str(agent.stance_changes[0]), str(agent.stance_changes[1]), show_all
+        )
+        _compare_row(table, label("turnos limitados"), str(agent.capped_turns[0]), str(agent.capped_turns[1]), show_all)
+        flags_left = "\n".join(agent.red_flags_left) or "ninguna"
+        flags_right = "\n".join(agent.red_flags_right) or "ninguna"
+        _compare_row(table, label("líneas rojas señaladas"), flags_left, flags_right, show_all)
+        if table.row_count:
+            table.title = None
+            out.append(Text(""))
+            out.append(table)
+            agent_tables += 1
+    if c.agents and not agent_tables:
+        out.append(Text("Agentes: sin diferencias.", style="hint"))
+    if not c.agents:
+        out.append(Text("Ningún agente está en los dos debates.", style="warn"))
+    return out
 
 
 # --------------------------------------------------------------------------- live debate

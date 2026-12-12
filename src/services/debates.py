@@ -1,4 +1,4 @@
-"""Debate use cases: prepare, start, re-run, list and load for replay."""
+"""Debate use cases: prepare, start, re-run, list, load for replay and compare."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from ..domain._util import utc_now_iso
 from ..domain.debate import DebateConfig, DebateRecord
 from ..domain.events import Event
 from ..domain.relations import RelationSet
+from ..engine.compare import DebateComparison, compare_records
 from ..engine.engine import DebateEngine, EventSink
 from ..engine.replay import ReplayView, view_from_events, view_from_record
 from ..engine.runner import EngineRunner
@@ -276,3 +277,53 @@ def _load_v2(store: DebateStore, slug: str, debate_id: str) -> ReplayData:
 
 def latest_legacy_transcript(situation: str, layout: DataLayout | None = None) -> Path | None:
     return DebateStore(resolve_layout(layout)).find_latest_legacy(situation)
+
+
+# ----------------------------------------------------------------------------- compare
+
+
+def _locate_v2(store: DebateStore, situations: SituationStore, ref: str, situation: str | None) -> DebateRecord:
+    """The v2 record for ``ref``; legacy refs and refs of another situation are refused."""
+    try:
+        debate_id = validate_debate_id(ref)
+    except InvalidInput:
+        raise InvalidInput(
+            f"'{ref}' no es un debate del formato nuevo: solo se comparan debates v2 (los antiguos no)."
+        ) from None
+    owners = [slug for slug in situations.list_slugs() if store.layout.debate_file(slug, debate_id).is_file()]
+    if situation is not None and situation not in owners:
+        if owners:
+            raise InvalidInput(f"El debate '{debate_id}' es de la situación '{owners[0]}', no de '{situation}'.")
+        raise InvalidInput(f"No existe el debate '{debate_id}' en la situación '{situation}'.")
+    if situation is None:
+        if not owners:
+            raise InvalidInput(f"No existe el debate '{debate_id}'.")
+        situation = owners[0]
+    try:
+        return store.load(situation, debate_id)
+    except NotFound as exc:
+        raise InvalidInput(str(exc)) from exc
+
+
+def compare_debates(
+    situation: str | None,
+    ref_a: str,
+    ref_b: str,
+    layout: DataLayout | None = None,
+) -> DebateComparison:
+    """Compare two different v2 debates of one situation. Read-only: no file, no runtime.
+
+    ``situation=None`` takes it from the debates themselves (they must share it).
+    Legacy debates, debates of different situations and the same debate twice raise ``InvalidInput``.
+    """
+    layout = resolve_layout(layout)
+    store = DebateStore(layout)
+    situations = SituationStore(layout)
+    wanted = validate_slug(situation) if situation else None
+    if ref_a == ref_b:
+        raise InvalidInput("Elige dos debates distintos: no se puede comparar un debate consigo mismo.")
+    left = _locate_v2(store, situations, ref_a, wanted)
+    right = _locate_v2(store, situations, ref_b, wanted or left.situation_slug)
+    if left.debate_id == right.debate_id:
+        raise InvalidInput("Elige dos debates distintos: no se puede comparar un debate consigo mismo.")
+    return compare_records(left, right)

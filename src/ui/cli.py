@@ -1088,6 +1088,20 @@ def cmd_debate_replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_debate_compare(args: argparse.Namespace) -> int:
+    """Print the differences between two v2 debates of one situation. Read-only: no model, no file."""
+    import shutil
+
+    from .console import agent_styles, make_console
+    from .render import comparison_tables
+
+    comparison = debate_service.compare_debates(getattr(args, "situation", None), args.ref_a, args.ref_b)
+    console = make_console(plain=True, width=max(shutil.get_terminal_size((100, 24)).columns, 100))
+    for renderable in comparison_tables(comparison, agent_styles(comparison.names), show_all=args.all):
+        console.print(renderable)
+    return 0
+
+
 def cmd_debate(args: argparse.Namespace) -> int:
     """Legacy form: ``debate --situation S [--replay F]`` (deprecated; use the subcommands)."""
     replay = getattr(args, "replay", None)
@@ -1096,7 +1110,7 @@ def cmd_debate(args: argparse.Namespace) -> int:
         return cmd_debate_replay(args)
     if getattr(args, "situation", None):
         return cmd_debate_run(args)
-    print(ui.error("indica un subcomando: run, rerun, list o replay (ver 'debate --help')."))
+    print(ui.error("indica un subcomando: run, rerun, list, replay o compare (ver 'debate --help')."))
     return 2
 
 
@@ -1388,6 +1402,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_dreplay.add_argument("--step", action="store_true", help="un evento por pulsación de Enter")
     p_dreplay.add_argument("--export", choices=["md"], default=None, help="imprimir el debate completo en markdown")
     p_dreplay.set_defaults(func=cmd_debate_replay)
+    p_dcompare = debate_sub.add_parser(
+        "compare", help="comparar dos debates de una situación (solo lectura; por defecto solo lo que cambia)"
+    )
+    p_dcompare.add_argument("ref_a", metavar="ref-a", help="id del primer debate (Debate A)")
+    p_dcompare.add_argument("ref_b", metavar="ref-b", help="id del segundo debate (Debate B)")
+    p_dcompare.add_argument("--situation", default=None, help="situación de los dos debates (por defecto: la de los debates)")
+    p_dcompare.add_argument("--all", action="store_true", help="mostrar también las filas que no cambian")
+    p_dcompare.set_defaults(func=cmd_debate_compare)
 
     p_transcript = sub.add_parser("transcript", help="inspeccionar debates guardados")
     transcript_sub = p_transcript.add_subparsers(dest="transcript_command", required=True)

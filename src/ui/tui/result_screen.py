@@ -17,6 +17,7 @@ from ..render import (
     styled_log_line,
     vote_table,
 )
+from .compare_screen import compare_flow
 from .context import Context, guarded
 from .replay_screen import export_markdown, replay_screen
 
@@ -65,13 +66,15 @@ def result_screen(ctx: Context, slug: str) -> None:
             summary = next(s for s in summaries if s.ref == ref)
             if not summary.legacy:
                 show_result(ctx, slug, ref)
-            action = ctx.prompter.choose(
-                "¿Qué haces con este debate?",
-                [("replay", "v) Ver repetición"), ("export", "x) Exportar markdown")],
-            )
+            actions = [("replay", "v) Ver repetición"), ("export", "x) Exportar markdown")]
+            if not summary.legacy:
+                actions.append(("compare", "c) Comparar con otro debate"))
+            action = ctx.prompter.choose("¿Qué haces con este debate?", actions)
         except Cancelled:
             return
-        if action == "replay":
+        if action == "compare":
+            guarded(ctx, lambda: compare_flow(ctx, slug, ref))  # noqa: B023 (runs immediately inside this loop turn)
+        elif action == "replay":
             guarded(ctx, lambda: replay_screen(ctx, ref, slug))  # noqa: B023 (runs immediately inside this loop turn)
         else:
             guarded(ctx, lambda: export_markdown(ctx, ref, slug))  # noqa: B023 (runs immediately inside this loop turn)
