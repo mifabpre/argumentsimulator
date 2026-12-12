@@ -296,3 +296,25 @@ Today a persona has one number, `persuasibility` (0-10, `models.py:96-136`). The
 | `textual` | Full multi-pane dashboard | Heaviest. Harder to test and to keep next to the scripting CLI |
 
 Recommendation: `rich` + `prompt_toolkit`. Reconsider `textual` later. Keep `argparse` subcommands for scripting. The hub becomes a thin front end over service functions, and `ui.py` becomes the single output layer.
+
+## 10. Next improvements: creating debates and characters
+
+Status on 2026-12-12: the redesign (PLAN.md Phases 1-4) is implemented on the branch `feat/debate-redesign`. The TUI also has navigation colors:
+- Each agent has a stable color, the same in the live panel, the result and the replay.
+- The moderator has a separate style.
+- Menu keys are highlighted.
+- Each workspace step shows a breadcrumb (`Paso 3/5 · Briefing`).
+
+The code already has these functions: the LLM proposes a character and the user edits it; the user can reuse characters from other situations; each character can have opinions per situation (overrides); the user reviews briefings, re-runs a situation, sets the debate configuration (turns, rounds, plenary, early end) and acts as moderator.
+
+Gaps found in the code. ACCEPTED by the user for the plan. PLAN.md Phases 5-9 give the details. The order is the priority:
+
+1. **Test interview of a character (Phase 5).** Today the user sees how a character behaves only after a full debate. The user asks a character 1-3 questions before the debate, optionally with the situation context. The user checks that the parameters and red lines show, then adjusts them in the same place and asks again. The session is temporary and does not count as a debate. This closes the loop "create, test, adjust". Without it, the relations and duplicates are calibrated blind.
+2. **Relations between characters, per situation (Phase 6).** In a real discussion it is important whether the other person is your boss, your rival or your ally. Relations are optional and directed (for example "A distrusts B"). They are stored per situation (`relations.json`) and copied into each run snapshot. A relation edit makes the run stale, so the user must re-run to apply it. Only the agent that holds the relation gets it, and only about a partner it meets in a discussion. This keeps the private-discussion rule. Optional: the LLM proposes relations from the brief and the user edits them.
+3. **Duplicate a character or a situation (Phase 7).** With numeric parameters, the natural way to experiment is to clone and change one value ("Pepe, but more stubborn"). A cloned situation copies the brief, private texts, agents, overrides and relations, but not runs or debates.
+4. **Compare two debates (Phase 8).** Read-only, side by side, for two debates of the same situation (for example two re-runs). It shows the configuration and parameter differences, the outcome, the votes, the stance changes and the red-line flags. Use it to see if a parameter change moved the result.
+5. **Situation templates (Phase 9).** Meeting, negotiation, trial. Each template fills a brief skeleton, suggested roles and debate configuration defaults. Templates are data files, not code.
+
+Rules that stay the same: old situations do not change unless they are re-run; snapshots are immutable; agents do not see other discussions; there are no automatic summaries.
+
+DECIDED (2026-12-13): the user accepted the detail decisions A15-A33 in PLAN.md section 7. For example: an interview is not saved unless the user selects `g) Guardar registro`, and a cloned character is "not reviewed" until the user reviews it.

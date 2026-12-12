@@ -10,7 +10,21 @@ Language rule: all user-facing text (prompts to the LLM, menus, messages, labels
 
 ## 0. Current state (verified against the code, 2026-12-12)
 
-### 0.1 What already exists
+### 0.0 Implementation status
+
+- Phases 1-4 are done on branch `feat/debate-redesign` (commit `a5d5e11`). The suite collects 658 tests, and all of them pass.
+- Colors work (on top of Phase 4, not committed yet): per-agent theme styles `agent.0`-`agent.5` (`ui/console.agent_styles`, by cast order), a `moderator` style, highlighted menu keys (`console.menu_text`, `Context.menu`), and the breadcrumb `Paso N/5 · <paso>` (`render.breadcrumb_text`, `Context.breadcrumb`).
+- Phases 5-9 (section 4) are planned future work. No code for them exists.
+- The code differs from section 2.1 in these points, and Phases 5-9 use the real names:
+  - The override models are in `src/domain/overrides.py`. `src/domain/situation.py` re-exports them.
+  - `src/services/_common.py` holds `resolve_layout` and `notify` (the progress callback helper).
+  - `src/ui/tui/` also has `context.py` (`Context`, `guarded`), `situation_screen.py`, `result_screen.py` and `tools.py`.
+  - The CLI creates a situation with `situation init`, not `situation new`. The UI label of step 2 is "Elenco".
+- Overrides are not part of a run. `services.debates.prepare_debate` copies the CURRENT `overrides.json` into the record. An override edit after a run does not mark any step stale. Only a persona change (`Run.persona_hashes`) does. Phase 6 uses the persona-hash mechanism for relations, not the override mechanism.
+
+Sections 0.1-0.3 below record the baseline before Phase 1. They are history, not the current state.
+
+### 0.1 What already exists (baseline before Phase 1)
 
 | Item | State |
 | --- | --- |
@@ -23,7 +37,7 @@ Language rule: all user-facing text (prompts to the LLM, menus, messages, labels
 | Runtime data | `cast/` has 4 personas (`alvaro`, `elena-marchetti`, `marcus-vale`, `pepe`), all with the 4 new parameters. `situations/raceengineersarguments/` has `brief.md`, `private/{alvaro,pepe}.md`, `opinions.json` (v1 list of `AgentBriefing` with embedded personas that LACK the new parameters). `debates/` is empty. |
 | `rich`, `prompt_toolkit` | Not installed. |
 
-### 0.2 Defects confirmed still present (fix them in Phase 1 unless stated)
+### 0.2 Defects confirmed before Phase 1 (fix them in Phase 1 unless stated)
 
 - Path traversal: `src/__init__.py:22-35` builds paths from raw names; `situation init --name` is not slugified (`src/main.py:90`); `--agent`, `--slug`, `--agents` are raw (`main.py:305,335`, `briefing.py:85`, `cast_generator.py:111`). `situation show --name ../../etc` reaches the filesystem.
 - `debate --replay <any path>` reads any file (`table.py:113-114`), e.g. `C:\Windows\win.ini`.
@@ -88,6 +102,8 @@ R-UX-6 `rich` + `prompt_toolkit`. Debate screen: one row per pair, event log, co
 R-ARCH-1 Engine emits events to a queue; rendering is separate (plain mode and rich mode consume the same events).
 R-ARCH-2 argparse kept for scripting; the hub is a thin front end over service functions.
 R-HYG-1 Security fixes, bug fixes, logging, pyproject, tests with a fake LLM runtime, no network in tests.
+
+Phases 5-9 add the requirements R-INT (interview), R-REL (relations), R-DUP (duplicate), R-CMP (compare) and R-TPL (templates). Each of these phases in section 4 lists its requirements. They have the same binding force as the requirements above.
 
 ---
 
@@ -647,6 +663,374 @@ Risks:
 - Installing `rich` and `prompt_toolkit` needs network once; if unavailable, Phase 4 stops and reports (do not vendor them).
 - TUI tests are brittle if they assert full screens: assert service calls and key text fragments, plus a few golden renders with fixed width.
 
+### Phases 5-9: order and dependencies
+
+Phases 5-9 are planned future work. They follow the rules at the start of section 4: one phase at a time, and each phase ends green and runnable. The order below is the priority order.
+
+- Phase 6 adds the relations of an agent to its prompt context. The Phase 5 interview must also use them. Phase 5 therefore builds `InterviewContext` and `build_interview_priming_prompt` with a slot for relations, and Phase 6 fills that slot. The Phase 6 test checklist has an item for this.
+- Phase 7 copies `relations.json` when it duplicates a situation. Phase 7 must therefore run after Phase 6.
+- Phase 8 shows relation differences when the records contain relations (Phase 6). Phase 8 works without relations.
+- Phase 9 uses the same "create a situation" path (`services.situations.create`) as Phase 7. It has no other dependency on Phases 5-8.
+
+### Phase 5: Persona test interview
+
+Goal: before a debate, the user asks a persona 1-3 questions in a throwaway LLM session. The user reads each answer next to the persona parameters and red lines. Then the user changes fields in the same screen and asks again.
+
+Binding requirements:
+R-INT-1 An interview has 1 to 3 questions. One interview uses one new LLM session. The service closes the session after the last answer and never uses it again.
+R-INT-2 An interview is not a debate. It never creates a `DebateRecord`, a run, a briefing, an event or an `llm.jsonl` entry. `list_debates` and `workspace_status` never show it, and it counts toward nothing.
+R-INT-3 The interview uses the persona draft that the user edits now, saved or not. It never writes `cast/<slug>.json`. Only `services.cast.save_reviewed` saves a persona.
+R-INT-4 The situation context is optional and off by default. When it is on, the persona gets the brief, its own private text and its own briefing of the current run. It never gets the private text, the briefing or the opinion of a different agent.
+R-INT-5 For each answer the UI shows the text, the length against `max_argument_chars(verbosity)` and the self-reported red line. It also shows the five parameters and the numbered red lines of the draft. Code does not judge the answer: no LLM judge, no text heuristics.
+R-INT-6 After the answers, the user can edit a field and ask again, with the same questions or new ones. Each new attempt uses a new session.
+R-INT-7 The service does not save a transcript. The user can save a short log on request (decision A15).
+
+Data model and storage:
+- New `src/domain/interview.py` (pydantic, `extra="allow"` on the persisted model):
+  - `InterviewContext`: `situation_slug: str | None`, `brief: str`, `private: str`, `briefing_opinion: str | None`, `briefing_stance: str | None`, `briefing_confidence: int | None`, `relations: list` (empty until Phase 6).
+  - `InterviewAnswer`: `question`, `answer`, `length: int`, `max_chars: int`, `red_line: RedLineFlag | None`, `status: Literal["ok","failed"]`, `error: str = ""`.
+  - `InterviewLog`: `schema_version=1`, `interview_id`, `persona_slug`, `created_at`, `model`, `demo: bool`, `persona: Persona` (copy of the draft), `context_used: bool`, `situation_slug: str | None`, `answers: list[InterviewAnswer]`.
+- New path, only for a saved log: `<data_root>/interviews/<persona-slug>/<interview-id>.json`. `interview-id` uses the debate-id format (section 2.3).
+- `storage/paths.py`: add `DataLayout.interviews_dir` and `DataLayout.interview_file(persona, interview_id)`. They use `validate_slug`, `validate_debate_id` and `safe_join`.
+- New `src/storage/interviews.py`: `InterviewStore.save(log)` (`write_json_atomic`, same collision rule as `DebateStore.new_debate_id`), `list_logs(persona_slug)`, `load(persona_slug, interview_id)`.
+- Migration: none. No existing file changes. A data root without `interviews/` works. `.gitignore` adds `interviews/`.
+- Back-compat: `PersonaStore.load_all` reads only `cast/*.json`. The `interviews/` folder is outside `cast/`, so the persona list does not change.
+
+Services (`src/services/interview.py`):
+- `build_context(situation_slug, agent, layout=None) -> InterviewContext`: reads the brief, the private text of `agent` and the briefing of `agent` in the current run. A briefing with `status="failed"` is omitted. It never invents a stance. An agent that is not in the situation gives `InvalidInput`.
+- `run_interview(draft: dict, questions: list[str], runtime, context=None, limits: DebateConfig | None = None, progress=None) -> list[InterviewAnswer]`:
+  - `check_persona(draft)` gives the runtime-safe persona. Issues do not stop the interview. The UI shows them.
+  - 0 questions, more than 3 questions or an empty question give `InvalidInput` before any LLM call.
+  - It opens `runtime.open_session(f"interview-{slug}")`, sends the priming prompt, then one prompt for each question.
+  - It parses each reply with `llm.parsing.extract_json_object`. An invalid reply gets one corrective message (`prompts.CORRECTIVE_INTERVIEW`). A second invalid reply gives `status="failed"`. The service never invents an answer.
+  - Limits come from `limits`: the situation `debate_defaults` when the context is on, else `DebateConfig()`.
+  - Progress uses `services._common.notify` with phase labels, as `build_briefings` does.
+- `save_log(draft, answers, context, model, layout=None) -> Path`: only when the user asks.
+- Move the red-line index check out of `DebateEngine._red_line_flags` into a pure function `engine.protocol.red_line_flag(persona, raw) -> tuple[RedLineFlag | None, str | None]`. The engine and the interview both use it. The engine behavior does not change.
+
+Engine and LLM prompt changes (`src/llm/prompts.py`):
+- Extract `_persona_block(persona)` from `build_priming_prompt`. The output of `build_priming_prompt` must stay byte-identical (golden test).
+- New constants `INTERVIEW_HEADER = "=== ENTREVISTA DE PRUEBA ==="`, `INTERVIEW_QUESTION_HEADER = "El entrevistador te pregunta:"` and `INTERVIEW_PROTOCOL`.
+- `INTERVIEW_PROTOCOL` asks for `{"answer": "texto", "red_line": null}`. `red_line` has the same shape as in `TURN_PROTOCOL`.
+- `build_interview_priming_prompt(persona, max_chars, context=None)`: `_persona_block`, `describe_parameters`, the numbered red lines, and the context in `wrap_untrusted` blocks when it is given. The prompt states: "Esto es una entrevista de prueba, no un debate. Responde siempre en tu personaje."
+- `build_interview_question_prompt(question)`: the question in `wrap_untrusted("PREGUNTA", ...)` plus a one-line protocol reminder.
+- `llm/fake.py`: `DemoScript` recognizes `INTERVIEW_HEADER` and `INTERVIEW_QUESTION_HEADER` and returns a canned answer with `"red_line": null`.
+
+TUI changes:
+- New `src/ui/tui/interview_screen.py`: `interview_screen(ctx, draft, situation_slug=None) -> dict`. It returns the draft, possibly edited, and never saves it.
+- Step 2 Elenco (`cast_screen`): new option `("entrevistar", "i) Entrevistar a un personaje (prueba, no se guarda)")`. The user picks an agent of the situation. Then `confirm("¿Darle el contexto de la situación (brief, su texto privado y su briefing)?", default=False)`.
+- Persona editor (`review_persona`): add the command `entrevista` to the field prompt and its completions. New prompt text: "Campo a editar (su nombre), 'entrevista' para probarlo, 'ok' para guardar, 'q' para cancelar". From "Herramientas > Editar un personaje" there is no situation, so the screen does not offer the context.
+- Screen flow:
+  - Banner: "Entrevista de prueba: no cuenta como debate y no se guarda salvo que lo pidas."
+  - Questions: `ask_line("Pregunta 1 de 3 (Enter vacío = terminar)")`, at least 1 and at most 3.
+  - Progress: `[1/3] Pepe está respondiendo... 00:12`.
+  - Each answer is a panel in the agent style (`agent_style`) with the line `Longitud: 420 / 900 caracteres`. A self-reported red line shows `⚑ línea roja 2: <texto>`.
+  - Below the answers: a table of the five parameters and the numbered red lines of the draft.
+  - Menu: `e) Editar un campo · r) Repetir las mismas preguntas · n) Nuevas preguntas · g) Guardar registro · b) Volver`.
+- `e` uses the same field edit as `review_persona`. Extract `_edit_one_field(ctx, draft, name)` from `review_persona` for this.
+- From the Elenco step, `b` with a changed draft asks "Has cambiado el personaje. ¿Revisarlo y guardarlo ahora?". "Sí" opens `review_persona(draft, existing=True)`.
+- Ctrl+C in the interview goes up one level and saves nothing.
+- The workspace checklist does not change (R-INT-2).
+
+CLI:
+- `cast interview --slug S [--situation SIT] [--question TEXTO]... [--save-log]`. `--question` can occur 1-3 times. Without `--question` the command asks interactively. The global `--fake` flag works as for `debate run`.
+
+Test checklist (fake runtime only, no network):
+- [ ] `run_interview` with 2 questions: the fake runtime records exactly 3 calls on one session with label `interview-<slug>` (priming plus 2 questions).
+- [ ] 0 questions, 4 questions and an empty question each give `InvalidInput`, and the fake runtime records zero calls.
+- [ ] The priming prompt contains the name, the numbered red lines and the five parameters in words and numbers. Without context it contains no brief and no private text.
+- [ ] With context (2-agent fixture): the prompt contains the brief, the own private text and the own briefing opinion, each in delimiters. It does not contain the private text or the opinion of the other agent.
+- [ ] A failed briefing: the context has no briefing and no stance.
+- [ ] A reply with `red_line` index 2 gives the text of the second red line. An invalid index gives a warning and index 0, the same as in the engine.
+- [ ] Two invalid replies: one corrective call, then `status="failed"` and an empty answer.
+- [ ] After an interview, `situations/`, `cast/` and `debates/` are byte-identical, and `list_debates` and `workspace_status` give the same result as before.
+- [ ] `save_log` writes `interviews/<slug>/<id>.json`. The file loads, and an unknown extra field survives load and save. A slug `../x` gives `InvalidInput`.
+- [ ] An unsaved draft edit (persuasibility 2) is in the next priming prompt, and `cast/<slug>.json` stays byte-identical.
+- [ ] `build_priming_prompt` output is byte-identical before and after the `_persona_block` extraction.
+- [ ] Engine red-line tests from Phase 3 still pass after the move to `engine.protocol.red_line_flag`.
+- [ ] TUI: option `i` in the Elenco step and the command `entrevista` in `review_persona` run with scripted input. Ctrl+C goes up one level and writes nothing.
+- [ ] `DemoScript` answers the interview prompts. `cast interview` with `--fake` exits 0. `cast interview --help` exits 0.
+- [ ] `tests/test_import_rules.py` still passes.
+
+Exit criteria: the section 4 phase rules pass. An interview with the demo runtime runs from the Elenco step and from the persona editor. No file changes unless the user selects `g`.
+
+### Phase 6: Relationships between personas, per situation
+
+Goal: optional directed relations between the agents of a situation, for example "A desconfía de B", "B es jefe de A" or "aliados". They are stored per situation, snapshotted per run, and sent only to the agent that holds them, about a partner that it meets.
+
+Binding requirements:
+R-REL-1 A relation is directed: `source` holds it about `target`. Both are agents of the situation, and `source` is not `target`. There is at most one relation for each (`source`, `target`) pair.
+R-REL-2 Relations are optional. A situation without `relations.json` behaves as today, and its prompts stay byte-identical.
+R-REL-3 The user sets, edits and clears relations per situation. An LLM proposal fills only pairs without a user relation and never changes a user relation (the rule of R-SIT-2).
+R-REL-4 Each new run takes a snapshot of the active relations. A debate uses the run snapshot. A later edit never changes an old run, debate or replay.
+R-REL-5 A relation goes only into the prompts of its holder, and only about a partner that the holder meets (decision A22). The target and the other agents never see it. Priming, ask and vote prompts never contain relations.
+R-REL-6 A relation edit after the current run makes the run stale. The workspace shows this as it shows a stale persona snapshot and suggests a re-run.
+R-REL-7 A relation to or from a removed agent stays on disk but is inactive, as private texts are. It is not sent, not snapshotted and not part of the hash.
+
+Data model and storage:
+- New `src/domain/relations.py`:
+  - `RelationKind(StrEnum)`: `trusts`, `distrusts`, `boss_of`, `reports_to`, `ally`, `rival`, `other`.
+  - Spanish labels: `confía en`, `desconfía de`, `es jefe de`, `depende de`, `aliado de`, `rival de`, `otra relación`.
+  - `Relation`: `source`, `target`, `kind: RelationKind`, `note: str = ""` (maximum 300 characters), `origin: Literal["user","llm"] = "user"`, `updated_at`. `extra="allow"`.
+  - `RelationSet`: `schema_version=1`, `relations: list[Relation]`, `extra="allow"`. Methods `between(source, target)`, `held_by(source)`, `active(agents)`.
+  - `relations_hash(relations, agents) -> str`: SHA-256 of the canonical JSON of the active relations, sorted. An empty set gives `""`.
+- `storage/paths.py`: `DataLayout.relations_path(situation)` gives `situations/<slug>/relations.json`. `DataLayout.run_relations_path(situation, run_id)` gives `runs/<rNNN>/relations.json`.
+- `SituationStore.load_relations(slug)` and `save_relations(slug, relations)`. A missing file gives an empty set. A damaged file gives `InvalidInput`, as `load_overrides` does.
+- `Run` gets `relations_hash: str = ""`. `RunStore.create_run(..., relations=None)` writes `runs/<id>/relations.json` only when the set is not empty, and sets `relations_hash`. New `RunStore.load_relations(situation, run_id)`: a missing file gives an empty set.
+- `DebateRecord` gets `relations: RelationSet = Field(default_factory=RelationSet)`.
+- Migration and back-compat:
+  - No migration. No existing file changes.
+  - An old run has no `relations.json` and `relations_hash == ""`. A situation without relations also gives `""`, so old situations do not become stale.
+  - An old record without `relations` loads with an empty set and replays byte-identically.
+  - `RunStore.snapshot_persona` (the cast grew) does not change the relations snapshot.
+  - Unknown fields in `relations.json` survive load and save (`extra="allow"`).
+
+Services (`src/services/relations.py`):
+- `get_relations(situation)`, `set_relation(situation, source, target, kind, note="")`, `clear_relation(situation, source, target)`, `clear_all(situation)`. Validation: both agents are in `situation.agents`, they are different, the kind is valid, and the note has at most 300 characters. Errors give `InvalidInput` with a Spanish message.
+- `propose_relations(situation, runtime) -> tuple[list[Relation], list[str]]`: one `runtime.one_shot` call. The prompt contains the brief and the name, archetype and values of each agent. It contains no private text (decision A24). The result is not saved. Invalid entries are dropped and reported in the warning list.
+- `accept_proposals(situation, relations)`: saves each proposal with `origin="llm"` only when its pair has no user relation.
+- `services.briefing.build_briefings`: when it creates a run, it passes the active relations to `RunStore.create_run`.
+- `services.debates.prepare_debate`: copies `RunStore.load_relations(slug, run_id)` into the record.
+- `services.workspace.workspace_status`: compares `run.relations_hash` with the hash of the current active relations. A difference adds the Briefing detail "Las relaciones cambiaron desde la instantánea de la ejecución; re-ejecuta para aplicarlas." When there is no other action, the next action is `rerun`. `WorkspaceStatus` gets `relations_stale: bool`.
+
+Engine and LLM prompt changes:
+- `prompts.build_first_turn_prompt(..., relation: tuple[str, str] | None = None)`: `(kind_es, note)`. When it is set, one line follows the header: "Tu relación con <partner>: <kind_es>." The note follows in `wrap_untrusted("RELACIÓN", note)`. When it is `None`, the output is byte-identical to today.
+- `prompts.build_plenary_prompt(..., relations: list[tuple[str, str, str]] | None = None)`: `(speaker_name, kind_es, note)` for speakers that the holder sees for the first time in the plenary.
+- `DebateEngine._discussion_prompt`: for the first turn of an agent in a discussion, it gets `record.relations.between(agent, partner)`. `DebateEngine._tick_plenary` sends each relation once per (holder, speaker) pair.
+- `build_priming_prompt`, `build_ask_prompt` and `build_vote_prompt` do not change.
+- `services.interview.build_context` (Phase 5) fills `InterviewContext.relations` with the relations that the agent holds. `build_interview_priming_prompt` shows them. The interview is not a discussion, so all relations of the holder are allowed there.
+- New `prompts.build_relations_proposal_prompt(brief, agents)`. It asks for a JSON array of `{"source", "target", "kind", "note"}`.
+- `DemoScript` recognizes the proposal prompt and returns one valid relation.
+
+TUI changes:
+- Step 3 Briefing (`briefing_screen`): new option `("relaciones", "l) Relaciones entre personajes (opcional)")`, next to `o) Fijar opiniones` (decision A21).
+- New `src/ui/tui/relations_screen.py`:
+  - Table: `Quién · Relación · Con quién · Nota · Origen (tú | IA)`, with the agent styles.
+  - Menu: `a) Añadir · e) Editar · x) Quitar · p) Proponer con IA · b) Volver`.
+  - The kind comes from `choose` with the Spanish labels.
+  - For `ally` and `rival` the screen asks "¿Crear también la relación inversa?".
+  - Proposal review, one at a time: `s) Aceptar · n) Descartar · e) Editar`.
+  - With a current run, the first edit asks: "Cambiar relaciones obliga a re-ejecutar para que el debate las use. ¿Continuar?".
+- The replay screen and the Resultado step show a relations table when the record has relations (`render.relations_table`).
+
+CLI:
+- `relation show --situation S`
+- `relation set --situation S --from A --to B --kind distrusts [--note TEXTO]`
+- `relation clear --situation S (--from A --to B | --all)`
+- `relation propose --situation S [--accept]`
+
+Test checklist (fake runtime only, no network):
+- [ ] `RelationSet` round-trip keeps an unknown field. An invalid kind, a relation to self and an agent outside the situation each give `InvalidInput`. A second relation for the same pair replaces the first.
+- [ ] Without `relations.json`, every Phase 3 prompt test and golden text passes without change.
+- [ ] 4 agents, "A distrusts B": the first-turn prompt of A with B contains the relation. No prompt of B, C or D contains it. The prompt of A with C does not contain it.
+- [ ] Priming, ask and vote prompts never contain relation text.
+- [ ] Plenary: A gets the relation line once, the first time B speaks.
+- [ ] `build_briefings` with a new run writes `runs/r00N/relations.json` and `relations_hash`. A later edit leaves the snapshot byte-identical. The workspace shows stale and suggests `rerun`. `prepare_debate` uses the snapshot, not the current file.
+- [ ] An old run without `relations.json` and a situation without relations: not stale. A relation added later: stale.
+- [ ] An old `DebateRecord` without `relations` loads and replays byte-identically.
+- [ ] A removed agent: its relation stays on disk, and is not in the snapshot, the prompts or the hash.
+- [ ] `propose_relations` with a fake reply fills only pairs without a user relation and never changes a user relation. Its prompt has no private text. Invalid entries come back as warnings.
+- [ ] Interview (Phase 5): the context contains the relations of the holder and no relation of a different agent.
+- [ ] TUI relations screen: add, edit and clear with scripted input. The confirmation appears when a run exists.
+- [ ] Each `relation` CLI subcommand with the fake runtime or pure storage. `--help` exits 0.
+
+Exit criteria: the section 4 phase rules pass. `raceengineersarguments` without relations gives the same prompts as before (compare the fake prompts). A demo debate with one relation shows it only in the prompts of the holder.
+
+### Phase 7: Duplicate persona and duplicate situation
+
+Goal: the user clones a persona with a new slug and name and changes values in the same flow ("Pepe, pero más terco"). The user clones a situation with its brief, private texts, agents, overrides and relations, but without runs or debates.
+
+Binding requirements:
+R-DUP-1 A persona duplicate makes a new draft with a new slug and a new name. The source file does not change.
+R-DUP-2 The draft opens in the review flow (`review_persona`, `existing=False`). The user can change any value before the save. In the TUI only `save_reviewed` saves it.
+R-DUP-3 The draft has `params_reviewed=False`. The review save sets it to True (decision A25).
+R-DUP-4 A situation duplicate copies `situation.json` (new slug and title), `brief.md`, `private/*.md`, `overrides.json` and `relations.json`. It does not copy `runs/`, `debates/` or `opinions.json`. The copy has `current_run_id=None`.
+R-DUP-5 The user can edit the brief before the copy is saved.
+R-DUP-6 Each new slug goes through `slug_from_input` (and so `validate_slug`), and each path goes through `safe_join`. An existing target slug gives `Conflict`. A duplicate never overwrites.
+R-DUP-7 A clone records its source: `cloned_from` on a persona, `duplicated_from` on a situation.
+
+Data model and storage:
+- `Persona`: new field `cloned_from: str = ""`. Add `cloned_from` to `_HASH_IGNORED` in `domain/persona.py`. Old files do not have the key, so their hashes do not change.
+- `Situation`: new field `duplicated_from: str | None = None`. Old files load with `None`.
+- `storage/paths.py`: add `DataLayout.tmp_dir` (`<data_root>/tmp`, through `safe_join`).
+- New `SituationStore.copy_situation(source, target, situation, brief)`:
+  - It writes the copy into `<data_root>/tmp/dup-<hex>/`.
+  - It moves the folder to `situations/<target>/` with one `os.replace`. Thus `situations/` never holds a partial copy.
+  - An error removes the temp folder.
+- Migration: none. Unknown fields in the copied JSON files survive (`extra="allow"` round-trip). Source files do not change.
+
+Services:
+- `services.cast.duplicate_draft(source_slug, new_name, new_slug=None, layout=None) -> dict`:
+  - It loads `PersonaStore.load(source_slug).raw`.
+  - It sets `slug` (from `new_slug` or `new_name`) and `name`, sets `params_reviewed=False` and `cloned_from=source_slug`, and clears `updated_at`. It keeps every other field, extra fields included.
+  - An existing target gives `Conflict`. `save_reviewed` checks this again at save time.
+- `services.cast.save_duplicate_unreviewed(draft, layout=None)`: for the CLI only. It saves with `params_reviewed=False`, as `generate` does.
+- `services.situations.duplicate(source_slug, new_title, brief=None, layout=None) -> Situation`:
+  - A legacy source without `situation.json` gives `NotFound` with the `migrate` hint.
+  - The copy keeps `agents`, `debate_defaults` and extra fields, with new `slug`, `title`, `created_at` and `updated_at`, and `duplicated_from=source_slug`.
+  - It sets `current_run_id=None` and `migrated_from=None`.
+  - `brief` replaces the source brief when it is given.
+  - It copies all `private/*.md`, `overrides.json` and `relations.json` as they are. Inactive entries stay inactive (decision A26).
+
+Engine and LLM prompt changes: none. A duplicate uses no LLM call (decision A27).
+
+TUI changes:
+- Step 2 Elenco: new option `("duplicar", "d) Duplicar un personaje (copia con otro nombre)")`.
+  - The flow: pick the source, `ask_line("Nombre del nuevo personaje")`, show the slug, then `review_persona(draft, existing=False)`.
+  - Banner: "Copia de 'pepe': cambia lo que quieras antes de guardar (por ejemplo, baja la persuasibilidad para que sea más terco)."
+  - After the save: "¿Añadirlo a la situación?".
+- Herramientas: new options "Duplicar un personaje" and "Duplicar una situación".
+- Start screen (`hub`): new key `d) Duplicar una situación`. Situation duplicate is outside the 5 steps, because it makes a new workspace.
+- Situation flow:
+  - Pick the source and ask `ask_line("Nombre de la copia")`.
+  - Ask `confirm("¿Editar el brief antes de guardar la copia?")`. "Sí" opens the editor with the source brief.
+  - Call `duplicate` and open the workspace of the copy.
+  - Message: "Copia creada sin ejecuciones ni debates. Genera los briefings en el paso 3."
+
+CLI:
+- `cast duplicate --slug S --name N [--new-slug X]`. It saves an unreviewed persona. The user then runs `cast review`.
+- `situation duplicate --from S --title T [--brief-file F]`. `--brief-file` is read through `safe_join` under the data root.
+
+Test checklist (fake runtime only, no network):
+- [ ] `duplicate_draft` keeps every field and extra field, sets the new slug, name and `cloned_from`, and sets `params_reviewed=False`. The source file is byte-identical.
+- [ ] A changed persuasibility, then `ok` in `review_persona`, saves a new file with `params_reviewed: true`.
+- [ ] An existing target slug gives `Conflict` and writes nothing. The names `../x`, `a/b` and `con` give `InvalidInput`.
+- [ ] `persona_hash` does not change when only `cloned_from` is added.
+- [ ] `situations.duplicate` copies brief, private texts, `overrides.json` and `relations.json` byte-identically, or uses the edited brief. The new `situation.json` has the new slug, `current_run_id=None`, `duplicated_from` and equal `debate_defaults`.
+- [ ] The target has no `runs/`, `debates/` or `opinions.json`. All files of the source tree have the same hash before and after.
+- [ ] An existing target gives `Conflict` and writes nothing. A patched `os.replace` that raises leaves no folder in `situations/` and no temp folder.
+- [ ] A legacy source gives `NotFound`.
+- [ ] `workspace_status` of a copy of a complete situation: Situación hecho, Elenco hecho, Briefing pendiente "Todavía no hay briefings".
+- [ ] TUI: persona duplicate from the Elenco step and situation duplicate from the start screen run with scripted input. Ctrl+C before the save writes nothing.
+- [ ] `cast duplicate` and `situation duplicate` exit 0, and `--help` exits 0.
+
+Exit criteria: the section 4 phase rules pass. A copy of `raceengineersarguments` (in a temp data root) opens in its own workspace, and the source is byte-identical.
+
+### Phase 8: Compare debates
+
+Goal: the user selects two debates of the same situation, for example two re-runs, and sees them side by side. This is read-only.
+
+Binding requirements:
+R-CMP-1 A comparison takes exactly two different v2 debates of the same situation. A legacy debate, a debate of a different situation or the same debate twice gives `InvalidInput` with a Spanish message.
+R-CMP-2 A comparison is read-only. It writes no file and starts no runtime.
+R-CMP-3 The comparison shows:
+  - Config differences field by field (`seed` in a separate informative line), run ids, model and demo flag.
+  - Agents that are in only one debate.
+  - Persona parameter differences per agent (five parameters and red lines).
+  - Briefing differences (initial stance and confidence), override differences and relation differences when present.
+  - Outcome label, counts, weighted tally and the vote of each agent.
+  - Stance changes per agent: the trajectory, the number of stance changes and the number of capped turns.
+  - Red-line flags per agent.
+R-CMP-4 A comparison reads only the two records, as replay does. It works after the deletion of `cast/` and `private/`.
+R-CMP-5 A debate with status `interrupted` or `failed` can be compared. Its outcome shows as "sin resultado".
+
+Data model and storage: no persisted change. The comparison is a view model.
+
+Services and engine:
+- New `src/engine/compare.py`, next to `engine/replay.py`. It is a pure function with no I/O:
+  - `FieldDiff(path, left, right)`.
+  - `AgentComparison(agent, name, param_diffs, trajectory_left, trajectory_right, stance_changes, capped_turns, red_flags_left, red_flags_right)`.
+  - `DebateComparison(left_id, right_id, config_diffs, seed, agents_only_left, agents_only_right, briefing_diffs, override_diffs, relation_diffs, outcome_left, outcome_right, votes, agents)`.
+  - `compare_records(left: DebateRecord, right: DebateRecord) -> DebateComparison`.
+- Trajectory: first the briefing (initial). Then the effective stance and confidence of the last turn of the agent in each round. Then the plenary (`kind="plenary"`) and the vote. Source: `record.briefings`, `record.turns` and `record.votes`.
+- `services.debates.compare_debates(situation, ref_a, ref_b, layout=None) -> DebateComparison`: loads both records with `DebateStore.load` and checks R-CMP-1.
+
+Engine and LLM prompt changes: none.
+
+TUI changes:
+- New `src/ui/tui/compare_screen.py`: `compare_screen(ctx, situation, ref_a, ref_b)`.
+- Render (`render.py`): `comparison_tables(comparison, styles)`. Columns: `Campo · Debate A · Debate B`. Differences use the `warning` style. Agent names use the agent styles of the cast order of debate A.
+- By default the screen shows only the rows that differ. The key `t) Mostrar también lo que no cambia` shows all rows.
+- Step 5 Resultado (`result_screen`): after the user picks a debate, the action list gets `("compare", "c) Comparar con otro debate")`. The second list shows only v2 debates of the same situation, without the first one.
+- Herramientas: new option "Comparar dos debates". It asks for a situation, then two debates.
+
+CLI:
+- `debate compare <ref-a> <ref-b> [--situation S] [--all]`. It prints the plain-text tables. `--all` also prints rows that do not differ.
+
+Test checklist (fake runtime only, no network):
+- [ ] Two fake debates of one situation differ in `max_rounds` and in one persona parameter. The diffs list exactly these two items, and `seed` shows as informative.
+- [ ] An identical config gives no config diff row.
+- [ ] Outcomes, counts, weighted tally and votes per agent show correctly. A failed vote shows "sin respuesta".
+- [ ] A scripted stance change in round 2 gives the correct trajectory, stance change count and capped turn count.
+- [ ] Red-line flags per agent show for each debate.
+- [ ] An agent that is in only one debate is listed.
+- [ ] A legacy ref, a debate of a different situation and the same ref twice each give `InvalidInput`.
+- [ ] Read-only: all files of the data root have the same hash before and after. The `opencode.Opencode` stub is not called and no fake runtime is constructed.
+- [ ] A comparison works after the deletion of `cast/` and `private/`.
+- [ ] An interrupted debate shows "sin resultado".
+- [ ] A golden render at width 100 with `NO_COLOR=1`.
+- [ ] TUI: the compare flow from the Resultado step and from Herramientas runs with scripted input. `debate compare` exits 0, and `--help` exits 0.
+
+Exit criteria: the section 4 phase rules pass. Two demo debates of one situation compare from the Resultado step, and no file changes.
+
+### Phase 9: Situation templates
+
+Goal: built-in templates (reunión, negociación, juicio) prefill a brief skeleton, suggested roles and `DebateConfig` defaults. A template is a data file, not code. Creation from a template uses the normal situation creation path.
+
+Binding requirements:
+R-TPL-1 Templates are JSON data files in the package: `src/templates/situations/<slug>.json`. No template text is in Python code.
+R-TPL-2 The built-in templates are `reunion`, `negociacion` and `juicio`.
+R-TPL-3 A template prefills the brief skeleton, the suggested roles (label, archetype hint, description hint) and a subset of `DebateConfig`: `min_turns_per_agent`, `max_rounds`, `plenary`, `plenary_turns_per_agent`.
+R-TPL-4 Creation from a template calls `services.situations.create`. The template writes no file itself. The result is a normal situation.
+R-TPL-5 A template file that fails validation is skipped with a warning. It never breaks the list.
+R-TPL-6 Roles are suggestions for the persona picker only. The engine has no role mechanics, and the user stays the moderator.
+R-TPL-7 A skeleton marks each gap as `[[texto]]`. Only for a situation with `template` set, the Situación step stays pendiente while the brief contains `[[`.
+
+Data model and storage:
+- New `src/domain/template.py` (`extra="allow"`):
+  - `TemplateRole`: `key`, `label_es`, `archetype_hint`, `description_hint`.
+  - `SituationTemplate`: `schema_version=1`, `slug`, `title_es`, `description_es`, `brief_skeleton`, `roles: list[TemplateRole]` (2 to 12), `debate_defaults: dict`. A validator checks `debate_defaults` against `DebateConfig`.
+- `Situation` gets `template: str | None = None`. Old files load with `None`.
+- New `src/storage/templates.py`: `TemplateStore.list_templates() -> tuple[list[SituationTemplate], list[str]]` and `get(slug)`. It reads `importlib.resources.files("src").joinpath("templates", "situations")` with `read_json_tolerant`.
+- `pyproject.toml`: add `[tool.setuptools.package-data]` with `src = ["templates/situations/*.json"]`, so a non-editable install contains the files.
+- Migration: none. Old situations do not change. The `[[` check does not apply to them (R-TPL-7).
+
+Proposed default values (decision A32, accepted by the human):
+
+| Template | Suggested roles | `min_turns_per_agent` | `max_rounds` | `plenary` | `plenary_turns_per_agent` |
+| --- | --- | --- | --- | --- | --- |
+| `reunion` | quien convoca, participante a favor, participante escéptico, experto técnico | 3 | 2 | true | 1 |
+| `negociacion` | parte A, parte B, asesor de A, asesor de B | 5 | 3 | false | 1 |
+| `juicio` | acusación, defensa, testigo, juez | 4 | 2 | true | 2 |
+
+Services:
+- `services.situations.create(..., debate_defaults: DebateConfig | None = None, template: str | None = None)`: two new optional parameters. Without them, the behavior is the same as today.
+- New `src/services/templates.py`:
+  - `list_templates(layout=None)`.
+  - `create_from_template(template_slug, title, agents, layout=None) -> Situation`. It calls `create(title, agents, brief=template.brief_skeleton, debate_defaults=..., template=template_slug)`.
+  - The role assignment is not stored (decision A31).
+- `services.workspace.workspace_status`: a situation can have `template` set and a brief that contains `[[`. Then the Situación step is pendiente with "El brief aún tiene huecos de la plantilla ([[...]])." and the action `write_brief`.
+
+Engine and LLM prompt changes: none. In the propose flow for a role, the description input starts with the `description_hint` of the role. The user edits it, and the existing `build_persona_proposal_prompt` is used.
+
+TUI changes:
+- Start screen, `n) Nueva situación`: first `choose("¿Cómo empiezas?", [("vacia", "Situación vacía"), ("plantilla", "Desde una plantilla (reunión, negociación, juicio)")])`.
+- Template flow in `situation_screen.new_situation`:
+  - Show `title_es` and `description_es`, then ask the situation name.
+  - For each role: "Rol '<label_es>' (arquetipo sugerido: <archetype_hint>): elige un personaje existente, 'c' para crearlo desde una descripción o Enter para saltarlo".
+  - `c` opens `propose_flow` with `description_hint` as the initial text.
+  - At least 2 agents are necessary, as today.
+  - Then the editor opens with the skeleton, then the private texts, as today.
+- Step 4 Debate: the settings form already starts from `situation.debate_defaults`, so the template defaults show there.
+- Herramientas: new option "Ver plantillas de situación".
+
+CLI:
+- `situation templates`: lists the templates.
+- `situation init --template SLUG`: the interactive creation with the template.
+
+Test checklist (fake runtime only, no network):
+- [ ] Each built-in template validates. Its `debate_defaults` validate as `DebateConfig`, its slug passes `validate_slug`, and it has 2 to 12 roles.
+- [ ] `TemplateStore.list_templates()` finds the 3 templates through `importlib.resources`. `tests/test_packaging.py` checks the `package-data` entry.
+- [ ] A damaged template file in a patched templates folder is skipped with a warning. The other templates load.
+- [ ] `create_from_template` writes a `situation.json` with `template` and the template `debate_defaults`, and a brief equal to the skeleton. A normal `create` with the same values gives the same files, except the `template` field.
+- [ ] Workspace: a template situation with `[[` in the brief gives Situación pendiente, and after the edit it gives hecho. A situation without `template` and with `[[` in its brief keeps its state.
+- [ ] An old `situation.json` without `template` loads, and an unknown field survives load and save.
+- [ ] `prepare_debate` for a template situation uses the template defaults.
+- [ ] A grep test: no role label of a template file is in `src/**/*.py`.
+- [ ] TUI: the template flow from `n) Nueva situación` runs with scripted input. `situation templates` and `situation init --template juicio` (scripted input) exit 0, and `--help` exits 0.
+
+Exit criteria: the section 4 phase rules pass. Each template creates a situation that reaches Debate with the demo runtime.
+
 ---
 
 ## 5. Cross-phase test strategy
@@ -678,6 +1062,17 @@ Risks:
 - Do not use `time.sleep` for test synchronization; do not leave temp files outside `tmp_path`/`<data_root>/tmp`.
 - Do not add `textual` or other UI libraries beyond `rich` and `prompt_toolkit`.
 - Do not start a phase before the previous one is green and runnable.
+- Do not store an interview as a debate, a run, a briefing or an event. Do not save an interview log unless the user asks for it.
+- Do not let an interview write a persona file. Only `services.cast.save_reviewed` saves a persona from the TUI.
+- Do not give an interview the private text, the briefing or the opinion of a different agent.
+- Do not send a relation to its target or to a third agent. Do not put relations in priming, ask or vote prompts.
+- Do not change the prompt text of a situation without relations. Its prompts stay byte-identical.
+- Do not let an LLM relation proposal replace a relation that the user set.
+- Do not rewrite a run snapshot (personas or relations) after the run exists.
+- Do not copy runs, debates or `opinions.json` when you duplicate a situation. Do not overwrite an existing slug when you duplicate.
+- Do not write a file or start a runtime when you compare debates.
+- Do not put template text in Python code. Do not add role mechanics to the engine for templates.
+- Do not apply the template gap check (`[[`) to a situation without a `template` field.
 
 ---
 
@@ -699,3 +1094,22 @@ Risks:
 | A12 | Resume after process exit | Not supported (sessions die with the opencode server); re-run instead. |
 | A13 | Snapshot granularity | One persona snapshot per run; debates embed full copies for replay. |
 | A14 | Fallback multiline terminator | `.fin` line (plus Ctrl+Z/Ctrl+D), so a pasted `EOF` line no longer truncates. |
+| A15 | Interview transcript | DECIDED (accepted by the human, 2026-12-13). Not saved by default. On `g) Guardar registro` the app writes a short log to `<data_root>/interviews/<persona-slug>/<interview-id>.json`. The log is outside `cast/` (only persona files) and outside `situations/` (an interview counts toward nothing). |
+| A16 | How the interview shows whether the params and red lines show | DECIDED (accepted by the human, 2026-12-13). No LLM judge and no text heuristics. The UI shows the answer length against the verbosity limit, the self-reported `red_line`, and the params and red lines next to the answer. The user judges. |
+| A17 | Persona source of an interview | DECIDED (accepted by the human, 2026-12-13). The current draft, with unsaved edits, not a run snapshot. |
+| A18 | Interview context | DECIDED (accepted by the human, 2026-12-13). Off by default. When on: brief, own private text, own briefing of the current run (only `status="ok"`) and, from Phase 6, own relations. |
+| A19 | Interview limits | DECIDED (accepted by the human, 2026-12-13). With context: the situation `debate_defaults`. Without context: `DebateConfig()`. |
+| A20 | Relation shape | DECIDED (accepted by the human, 2026-12-13). Directed only. A fixed kind list (`trusts`, `distrusts`, `boss_of`, `reports_to`, `ally`, `rival`, `other`) plus a free note of at most 300 characters. For `ally` and `rival` the UI offers to create the inverse relation. |
+| A21 | Place of relations in the workspace | DECIDED (accepted by the human, 2026-12-13). Step 3 Briefing, next to `o) Fijar opiniones`, because both are set before the run. |
+| A22 | When a relation reaches the holder | DECIDED (accepted by the human, 2026-12-13). In the first-turn prompt of each discussion with that partner, again if they meet in a later round. In the plenary, once, the first time that partner speaks. |
+| A23 | Relation edit after a run | DECIDED (accepted by the human, 2026-12-13). The run becomes stale (`Run.relations_hash` differs), and the workspace suggests a re-run. The snapshot never changes in place. This plan does not change overrides: they stay outside the run and do not make it stale (section 0.0). |
+| A24 | Input of the LLM relation proposal | DECIDED (accepted by the human, 2026-12-13). The brief plus name, archetype and values of each agent. No private text. |
+| A25 | `params_reviewed` of a persona clone | DECIDED (accepted by the human, 2026-12-13). False on the draft. The TUI review save sets it to True. The CLI `cast duplicate` saves it unreviewed, as `cast generate` does. |
+| A26 | Content of a situation clone | DECIDED (accepted by the human, 2026-12-13). All `private/*.md`, `overrides.json` and `relations.json` as they are, with inactive entries. The copy is built in `<data_root>/tmp/` and moved with one `os.replace`. |
+| A27 | LLM in a duplicate | DECIDED (accepted by the human, 2026-12-13). No LLM call. The user changes values field by field in the review flow ("más terco" means a lower persuasibility, set by the user). |
+| A28 | Compare scope | DECIDED (accepted by the human, 2026-12-13). Exactly two v2 debates of one situation. Legacy debates are refused. By default only the rows that differ show. |
+| A29 | Place of the compare logic | DECIDED (accepted by the human, 2026-12-13). A pure function in `engine/compare.py`, next to `engine/replay.py`. The service only loads the records. |
+| A30 | Template source | DECIDED (accepted by the human, 2026-12-13). Built-in package data only. User templates in the data root are not part of Phase 9. |
+| A31 | Template roles | DECIDED (accepted by the human, 2026-12-13). The app does not store the role assignment and does not send it to any prompt. Roles only guide the picker and the propose flow. |
+| A32 | Template default values | DECIDED (accepted by the human, 2026-12-13). The values in the Phase 9 table. |
+| A33 | Template gap marker | DECIDED (accepted by the human, 2026-12-13). `[[texto]]`. The Situación step checks it only for situations with `template` set. |
