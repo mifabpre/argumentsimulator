@@ -184,7 +184,7 @@ The briefing LLM may choose a stance or confidence that does not fit the persona
 
 ## 8. Open questions
 
-- Should the debate stay human-moderated, or should it be able to run unattended with a max-rounds limit?
+- DECIDED (by Claude, user delegated the call): the debate runs automatically and the moderator is optional. A `max_rounds` setting (default 3) ends it if nobody stops it, then the vote runs. The moderator can still pause, step, grant turns and inject facts at any time.
 - DECIDED: each discussion is private. Agents do not share one public transcript. An exchange is visible only to the agents taking part in it (and to the human moderator). This changes redesign point 1 in section 4: the shared-transcript delta becomes a per-discussion transcript. Details still open: see below.
 - DECIDED: discussions are formed automatically by code. The moderator can (a) pause/stop, (b) step turn by turn, (c) contribute to the debate (fact or question) at any time.
 - DECIDED: no automatic summaries. An agent only knows what it lived in its own discussions. Information spreads only when an agent repeats it in another discussion, in its own words (it may be partial or distorted). The only public channel is the moderator's `fact`. Persistent sessions carry each agent's memory across discussions.
@@ -195,9 +195,12 @@ The briefing LLM may choose a stance or confidence that does not fit the persona
 - Requirement: summarize old turns of each discussion in an agent's session to control context cost (5+ turns per discussion).
 - DECIDED: when the count is odd, the waiting agent rotates so nobody waits two rounds in a row.
 - DECIDED: a discussion can end early if both agents agree. This overrides the 5-turn minimum. The moderator can still stop it or grant extra turns.
+- DECIDED (2026-12-12): early end needs a floor. `wants_to_end` only ends a discussion after each agent has had at least 2 turns in it (`min_turns_before_early_end`, default 2, configurable). Before that, the flag is recorded but ignored.
 - DECIDED: agreement is explicit. Each agent reports a `wants_to_end` flag in its turn JSON. The discussion ends only when both set it in consecutive turns. Code must not infer agreement from the text.
 - All design questions are closed. Next step: an implementation plan (tests first, then small fixes, then the redesign).
-- Should the vote be a plain majority, or confidence-weighted?
+- DECIDED (by Claude, user delegated the call): the official outcome is a plain majority of valid votes, with explicit labels `a favor`, `en contra`, `empate`, `sin quorum` (fewer than half of the agents cast a non-abstention vote) and `cerrado` (moderator closed without voting). A failed vote is `sin respuesta`, never an abstention. A confidence-weighted tally is shown next to it for information only.
+- DECIDED (by Claude): persona files without the new parameters load with defaults (5, `logical`) and are marked "not reviewed".
+- NOTE: sections 3-7 describe the audit and the first redesign idea (shared transcript). Where they conflict with this section, this section wins.
 
 ## 9. TUI / UX audit
 
@@ -271,7 +274,7 @@ Today a persona has one number, `persuasibility` (0-10, `models.py:96-136`). The
 - DECIDED: the user writes a free description of the character. The LLM proposes all fields and parameters from it. The user reviews and edits any value before saving. Out-of-range or invalid values must show a warning, not be silently changed (today `persuasibilidad` silently becomes 5, `main.py:425`).
 - Optional: named templates (for example "stubborn", "conciliatory") that fix several parameters at once.
 - DONE and approved by the user: the 4 existing personas in `cast/` (elena-marchetti, marcus-vale, alvaro, pepe) now have the 4 new parameters set by hand. The code does not read them yet (pydantic ignores unknown fields), and saving a persona with today's code would drop them.
-- Open: for any other persona file without the new parameters, load defaults (5, `logical`) and mark it "not reviewed".
+- DECIDED: any other persona file without the new parameters loads defaults (5, `logical`) and is marked "not reviewed".
 
 ### Recommendations
 
