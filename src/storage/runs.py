@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from ..domain._util import utc_now_iso
 from ..domain.briefing import BriefingSet, Run
 from ..domain.persona import Persona, check_persona, persona_hash
+from ..domain.relations import RelationSet, relations_hash
 from ..errors import InvalidInput, NotFound
 from .jsonio import read_json_tolerant, write_json_atomic
 from .paths import DataLayout, validate_slug
@@ -45,11 +46,16 @@ class RunStore:
         reason: str = "initial",
         run_id: str | None = None,
         exist_ok: bool = False,
+        relations: RelationSet | None = None,
     ) -> Run:
         """Create a run folder and snapshot ``personas`` into it.
 
         An existing run is never reused unless ``exist_ok`` is set (only the idempotent
         migration of a half-migrated legacy situation does that).
+
+        ``relations`` (the situation's current set) is filtered to the agents of ``personas``
+        and written to ``relations.json`` only when something is active; ``Run.relations_hash``
+        records it. The snapshot is never rewritten afterwards.
         """
         chosen = run_id or self.next_run_id(situation)
         folder = self.layout.run_dir(situation, chosen)
@@ -58,6 +64,13 @@ class RunStore:
         for slug, persona in personas.items():
             self._write_snapshot(situation, chosen, slug, persona)
             run.persona_hashes[slug] = persona_hash(persona)
+        if relations is not None:
+            active = relations.active(personas.keys())
+            if active:
+                write_json_atomic(
+                    self.layout.run_relations_path(situation, chosen), active.model_dump(mode="json")
+                )
+                run.relations_hash = relations_hash(active, personas.keys())
         write_json_atomic(self.layout.run_json(situation, chosen), run.model_dump(mode="json"))
         logger.info("run created: %s/%s (%d personas)", situation, chosen, len(personas))
         return run
@@ -107,6 +120,19 @@ class RunStore:
             return BriefingSet.model_validate(data)
         except ValidationError as exc:
             raise InvalidInput(f"briefings.json de '{run_id}' no es válido: {exc}") from exc
+
+    def load_relations(self, situation: str, run_id: str) -> RelationSet:
+        """The run's relation snapshot; a run without ``relations.json`` has none."""
+        target = self.layout.run_relations_path(situation, run_id)
+        if not target.is_file():
+            return RelationSet()
+        data, warning = read_json_tolerant(target)
+        if warning is not None:
+            raise InvalidInput(f"relations.json de '{run_id}' está dañado: {warning}")
+        try:
+            return RelationSet.model_validate(data)
+        except ValidationError as exc:
+            raise InvalidInput(f"relations.json de '{run_id}' no es válido: {exc}") from exc
 
     def save_briefings(self, situation: str, briefing_set: BriefingSet) -> None:
         target = self.layout.briefings_path(situation, briefing_set.run_id)

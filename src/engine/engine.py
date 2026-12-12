@@ -34,6 +34,7 @@ from ..domain.debate import (
 )
 from ..domain.events import Event, EventType
 from ..domain.persona import Persona
+from ..domain.relations import kind_label
 from ..errors import AppError, LLMError
 from ..llm import prompts
 from ..llm.port import LLMRuntime, LLMSession
@@ -163,6 +164,8 @@ class DebateEngine:
         self._plenary_done = False
         self._plenary_queue: list[str] = []
         self._plenary_msgs: list[tuple[str, str]] = []
+        self._plenary_speakers: list[str] = []  # slug of each plenary message, same order
+        self._plenary_relations_sent: set[tuple[str, str]] = set()  # (holder, speaker)
         self._plenary_cursor: dict[str, int] = {}
         self._plenary_started: set[str] = set()
         self._vote_index = 0
@@ -562,6 +565,7 @@ class DebateEngine:
                 waited=speaker in self._waiting_prev_for_prompt,
                 partner_turns=unseen,
                 note=note,
+                relation=self._relation_for(speaker, partner),
             )
         return prompts.build_next_turn_prompt(
             partner_name=partner_persona.name,
@@ -575,6 +579,17 @@ class DebateEngine:
             extra_turns=state.extra_notice.pop(speaker, 0),
             partner_silent=silent,
         )
+
+    def _relation_for(self, holder: str, partner: str) -> tuple[str, str] | None:
+        """What ``holder`` feels about ``partner`` as ``(kind_es, note)``, or ``None``.
+
+        Only the holder's own relation about a partner it is meeting right now: never the
+        relation the partner holds, and never one about a third agent.
+        """
+        relation = self.record.relations.between(holder, partner)
+        if relation is None:
+            return None
+        return kind_label(relation.kind), relation.note
 
     # ------------------------------------------------------------------ one turn
 
@@ -710,13 +725,28 @@ class DebateEngine:
             self._undelivered_facts(agent),
             first=agent not in self._plenary_started,
             note=self._pop_note(agent),
+            relations=self._plenary_relations(agent, self._plenary_speakers[cursor:]),
         )
         self._plenary_started.add(agent)
         turn = self._exchange(agent, prompt, "plenary", PLENARY_ID, self.round_no)
         if turn is not None:
             self._plenary_msgs.append((self.persona(agent).name, turn.argument))
+            self._plenary_speakers.append(agent)
         self._plenary_cursor[agent] = len(self._plenary_msgs)
         self._save()
+
+    def _plenary_relations(self, holder: str, speakers: list[str]) -> list[tuple[str, str, str]]:
+        """``holder``'s own relations about the speakers it hears now, each sent only once."""
+        found: list[tuple[str, str, str]] = []
+        for speaker in speakers:
+            key = (holder, speaker)
+            if key in self._plenary_relations_sent:
+                continue
+            self._plenary_relations_sent.add(key)
+            relation = self.record.relations.between(holder, speaker)
+            if relation is not None:
+                found.append((self.persona(speaker).name, kind_label(relation.kind), relation.note))
+        return found
 
     # ------------------------------------------------------------------ voting
 

@@ -10,7 +10,7 @@ from ...errors import AppError, InvalidInput
 from ...services import debates as debate_service
 from ...storage.jsonio import write_text_atomic
 from ..input import Cancelled
-from ..render import name_styles_for, styled_log_line
+from ..render import name_styles_for, relations_table, styled_log_line
 from .context import Context
 
 
@@ -40,6 +40,8 @@ def replay_screen(ctx: Context, ref: str, situation: str | None = None) -> None:
         ctx.console.print(data.text, markup=False, soft_wrap=True)
         return
     assert data.view is not None
+    if data.relations:
+        ctx.console.print(relations_table(data.relations, data.names, title="Relaciones de este debate"))
     if not data.events:
         ctx.console.print(render_view(data.view), markup=False, soft_wrap=True)
         return

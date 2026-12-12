@@ -9,7 +9,14 @@ from ...services import debates as debate_service
 from ...services._common import resolve_layout
 from ...storage.debates import DebateStore
 from ..input import Cancelled
-from ..render import name_styles_for, outcome_lines, record_red_flags, styled_log_line, vote_table
+from ..render import (
+    name_styles_for,
+    outcome_lines,
+    record_red_flags,
+    relations_table,
+    styled_log_line,
+    vote_table,
+)
 from .context import Context, guarded
 from .replay_screen import export_markdown, replay_screen
 
@@ -23,6 +30,8 @@ def show_result(ctx: Context, situation: str, ref: str) -> None:
         return
     names = {slug: persona.name for slug, persona in record.personas.items()}
     ctx.say(f"Debate {record.debate_id} · ejecución {record.run_id} · modelo {record.model}" + ("  [MODO DEMO]" if record.demo or record.model == "demo" else ""))
+    if record.relations:
+        ctx.console.print(relations_table(record.relations, names, title="Relaciones de este debate"))
     if record.votes:
         ctx.console.print(vote_table(record.votes, names))
     for line in outcome_lines(record.outcome):

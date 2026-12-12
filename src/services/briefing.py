@@ -189,7 +189,9 @@ def build_briefings(
     activate_on_first_success = False
     if new_run or run_id is None:
         snapshot = _load_personas_for_run(personas, list(situation.agents))
-        run = runs.create_run(situation_slug, snapshot, reason=reason)
+        run = runs.create_run(
+            situation_slug, snapshot, reason=reason, relations=situations.load_relations(situation_slug)
+        )
         run_id = run.run_id
         # With a previous run, the new one becomes current only when EVERY agent has an ok
         # briefing (checked after the loop), so a partial or failed run never replaces a

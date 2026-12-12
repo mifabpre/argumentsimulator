@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from ..domain._util import utc_now_iso
 from ..domain.overrides import OverrideSet
+from ..domain.relations import RelationSet
 from ..domain.situation import Situation
 from ..errors import InvalidInput, NotFound
 from .jsonio import read_json_tolerant, write_json_atomic, write_text_atomic
@@ -118,4 +119,24 @@ class SituationStore:
         )
         target = self.layout.overrides_path(slug)
         write_json_atomic(target, cleaned.model_dump(mode="json"))
+        return target
+
+    # -- relations ------------------------------------------------------------------
+
+    def load_relations(self, slug: str) -> RelationSet:
+        """The situation's relations. A missing file is an empty set; a damaged one is refused."""
+        target = self.layout.relations_path(slug)
+        if not target.is_file():
+            return RelationSet()
+        data, warning = read_json_tolerant(target)
+        if warning is not None:
+            raise InvalidInput(f"relations.json de '{slug}' está dañado: {warning}")
+        try:
+            return RelationSet.model_validate(data)
+        except ValidationError as exc:
+            raise InvalidInput(f"relations.json de '{slug}' no es válido: {exc}") from exc
+
+    def save_relations(self, slug: str, relations: RelationSet) -> Path:
+        target = self.layout.relations_path(slug)
+        write_json_atomic(target, relations.model_dump(mode="json"))
         return target

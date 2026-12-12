@@ -19,6 +19,7 @@ from ..domain.persona import (
     check_persona,
     parse_argument_style,
 )
+from ..domain.relations import RelationKind, kind_label
 from ..domain.stance import display_stance
 from ..errors import AppError, Conflict, InvalidInput, LLMError, NotFound
 from ..llm.opencode_adapter import OpencodeError
@@ -28,6 +29,7 @@ from ..services import cast as cast_service
 from ..services import debates as debate_service
 from ..services import interview as interview_service
 from ..services import overrides as override_service
+from ..services import relations as relation_service
 from ..services import situations as situation_service
 from ..services.debates import prepare_rerun
 from ..services.workspace import workspace_status
@@ -717,6 +719,77 @@ def cmd_override_clear(args: argparse.Namespace) -> int:
     return 0
 
 
+# -- relations ---------------------------------------------------------------------------------------
+
+
+def _print_relation(relation) -> None:
+    note = f"  «{relation.note}»" if relation.note else ""
+    origin = "IA" if relation.origin == "llm" else "tú"
+    print(f"  {relation.source} {kind_label(relation.kind)} {relation.target}{note}  ({origin})")
+
+
+def cmd_relation_show(args: argparse.Namespace) -> int:
+    situation = validate_slug(args.situation)
+    stored = relation_service.get_relations(situation)
+    active = stored.active(situation_service.get(situation).agents)
+    if not active:
+        print("No hay relaciones en esta situación.")
+    for relation in active.relations:
+        _print_relation(relation)
+    inactive = len(stored.relations) - len(active.relations)
+    if inactive:
+        print(ui.dim(f"{inactive} relación(es) con agentes retirados se conservan en disco (inactivas)."))
+    return 0
+
+
+def cmd_relation_set(args: argparse.Namespace) -> int:
+    relation = relation_service.set_relation(
+        validate_slug(args.situation),
+        validate_slug(args.source),
+        validate_slug(args.target),
+        args.kind,
+        args.note or "",
+    )
+    print(ui.success(f"[relation] {relation.source} {kind_label(relation.kind)} {relation.target}"))
+    return 0
+
+
+def cmd_relation_clear(args: argparse.Namespace) -> int:
+    situation = validate_slug(args.situation)
+    if args.all:
+        removed = relation_service.clear_all(situation)
+        print(ui.success(f"[relation] quitadas {removed} relación(es)."))
+        return 0
+    if not (args.source and args.target):
+        print(ui.error("indica --from y --to, o --all."))
+        return 2
+    if relation_service.clear_relation(situation, validate_slug(args.source), validate_slug(args.target)):
+        print(ui.success(f"[relation] quitada {args.source} -> {args.target}."))
+    else:
+        print(ui.warn(f"[relation] no había relación {args.source} -> {args.target}."))
+    return 0
+
+
+def cmd_relation_propose(args: argparse.Namespace) -> int:
+    """Ask the model for relations. They are saved only with --accept (never over a user relation)."""
+    situation = validate_slug(args.situation)
+    with _runtime_scope(args.model) as runtime:
+        proposals, warnings = relation_service.propose_relations(situation, runtime)
+    for warning in warnings:
+        print(ui.warn(warning))
+    if not proposals:
+        print("La IA no propuso ninguna relación nueva.")
+        return 0
+    for relation in proposals:
+        _print_relation(relation)
+    if args.accept:
+        saved = relation_service.accept_proposals(situation, proposals)
+        print(ui.success(f"[relation] guardadas {len(saved)} relación(es) propuestas por la IA."))
+    else:
+        print(ui.dim("Nada se guardó. Repite con --accept para guardarlas."))
+    return 0
+
+
 # -- briefing ---------------------------------------------------------------------------------------
 
 
@@ -1177,6 +1250,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_ov_clear.add_argument("--agent", required=True)
     p_ov_clear.add_argument("--field", default=None, choices=["stance", "confidence", "opinion"])
     p_ov_clear.set_defaults(func=cmd_override_clear)
+
+    p_relation = sub.add_parser(
+        "relation", help="relaciones dirigidas entre los personajes de una situación (opcionales)"
+    )
+    relation_sub = p_relation.add_subparsers(dest="relation_command", required=True)
+    p_rel_show = relation_sub.add_parser("show", help="mostrar las relaciones de una situación")
+    p_rel_show.add_argument("--situation", required=True)
+    p_rel_show.set_defaults(func=cmd_relation_show)
+    p_rel_set = relation_sub.add_parser("set", help="fijar la relación de un personaje hacia otro")
+    p_rel_set.add_argument("--situation", required=True)
+    p_rel_set.add_argument("--from", dest="source", required=True, help="quien tiene la relación")
+    p_rel_set.add_argument("--to", dest="target", required=True, help="hacia quién")
+    p_rel_set.add_argument("--kind", required=True, choices=[kind.value for kind in RelationKind])
+    p_rel_set.add_argument("--note", default=None, help="matiz opcional (máximo 300 caracteres)")
+    p_rel_set.set_defaults(func=cmd_relation_set)
+    p_rel_clear = relation_sub.add_parser("clear", help="quitar una relación (o todas)")
+    p_rel_clear.add_argument("--situation", required=True)
+    p_rel_clear.add_argument("--from", dest="source", default=None)
+    p_rel_clear.add_argument("--to", dest="target", default=None)
+    p_rel_clear.add_argument("--all", action="store_true", help="quitar todas las relaciones activas")
+    p_rel_clear.set_defaults(func=cmd_relation_clear)
+    p_rel_propose = relation_sub.add_parser("propose", help="proponer relaciones con la IA (no pisa las tuyas)")
+    p_rel_propose.add_argument("--situation", required=True)
+    p_rel_propose.add_argument("--accept", action="store_true", help="guardar las propuestas")
+    p_rel_propose.add_argument("--model", default=None)
+    p_rel_propose.set_defaults(func=cmd_relation_propose)
 
     p_briefing = sub.add_parser("briefing", help="construir y revisar los briefings por agente")
     briefing_sub = p_briefing.add_subparsers(dest="briefing_command", required=True)

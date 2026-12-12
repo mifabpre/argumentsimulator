@@ -22,6 +22,7 @@ from rich.text import Text
 
 from ..domain.debate import DebateRecord, Outcome, Vote
 from ..domain.events import Event
+from ..domain.relations import Relation, RelationSet, kind_label
 from ..domain.stance import display_stance
 from ..engine.replay import END_REASON_ES, describe_event
 from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
@@ -130,6 +131,28 @@ def persona_table(rows: Iterable[tuple[str, str, str, str]], title: str = "Elenc
     table.add_column("Estado")
     for slug, name, archetype, tag in rows:
         table.add_row(escape(slug), escape(name), escape(archetype), escape(tag))
+    return table
+
+
+def relations_table(
+    relations: RelationSet | Iterable[Relation],
+    names: Mapping[str, str],
+    title: str = "Relaciones",
+) -> Table:
+    """``Quién · Relación · Con quién · Nota · Origen`` with the agent styles (cast order of ``names``)."""
+    items = relations.relations if isinstance(relations, RelationSet) else list(relations)
+    styles = agent_styles(names)
+    table = Table(title=title, box=box.SIMPLE_HEAD, title_justify="left")
+    for column in ("Quién", "Relación", "Con quién", "Nota", "Origen"):
+        table.add_column(column, no_wrap=column != "Nota")
+    for relation in items:
+        table.add_row(
+            agent_name_text(names.get(relation.source, relation.source), styles.get(relation.source)),
+            Text(kind_label(relation.kind)),
+            agent_name_text(names.get(relation.target, relation.target), styles.get(relation.target)),
+            Text(relation.note),
+            Text("IA" if relation.origin == "llm" else "tú"),
+        )
     return table
 
 

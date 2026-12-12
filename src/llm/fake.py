@@ -193,12 +193,36 @@ class DemoScript:
             )
         return None
 
+    @staticmethod
+    def _relations_proposal(prompt: str) -> str:
+        """One valid relation between the first two agents listed in the proposal prompt."""
+        import json
+        import re
+
+        roster = prompt.rsplit("=== PERSONAJES", 1)[-1]  # only the personas section, not the brief
+        slugs = re.findall(r"^- (\S+) \(", roster, flags=re.MULTILINE)
+        if len(slugs) < 2:
+            return "[]"
+        return json.dumps(
+            [
+                {
+                    "source": slugs[0],
+                    "target": slugs[1],
+                    "kind": "distrusts",
+                    "note": "Relación de demostración: desconfianza simulada, sin modelo real.",
+                }
+            ],
+            ensure_ascii=False,
+        )
+
     def __call__(self, label: str, prompt: str, index: int) -> str:
         import json
         import re
 
         from . import prompts
 
+        if prompt.startswith(prompts.RELATIONS_PROPOSAL_HEADER):
+            return self._relations_proposal(prompt)
         if prompt.startswith(prompts.INTERVIEW_HEADER):
             return "listo"
         if prompt.startswith(prompts.INTERVIEW_QUESTION_HEADER):

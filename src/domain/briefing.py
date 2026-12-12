@@ -56,3 +56,5 @@ class Run(BaseModel):
     created_at: str = ""
     reason: Literal["initial", "rerun", "legacy"] = "initial"
     persona_hashes: dict[str, str] = Field(default_factory=dict)
+    # Hash of the active relations at snapshot time ("" = none). Overrides are NOT part of a run.
+    relations_hash: str = ""

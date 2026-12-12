@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .briefing import Briefing
 from .overrides import OverrideSet
 from .persona import Persona
+from .relations import RelationSet
 
 DebateStatus = Literal[
     "running", "paused", "voting", "completed", "closed", "interrupted", "failed"
@@ -143,6 +144,8 @@ class DebateRecord(BaseModel):
     personas: dict[str, Persona] = Field(default_factory=dict)
     briefings: dict[str, Briefing] = Field(default_factory=dict)
     overrides: OverrideSet = Field(default_factory=OverrideSet)
+    # Snapshot of the run's active relations; each one goes only to its holder.
+    relations: RelationSet = Field(default_factory=RelationSet)
     rounds: list[RoundInfo] = Field(default_factory=list)
     discussions: list[Discussion] = Field(default_factory=list)
     turns: list[Turn] = Field(default_factory=list)

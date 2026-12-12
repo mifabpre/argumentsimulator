@@ -13,6 +13,7 @@ from ..config import DEMO_MODEL, load_config
 from ..domain._util import utc_now_iso
 from ..domain.debate import DebateConfig, DebateRecord
 from ..domain.events import Event
+from ..domain.relations import RelationSet
 from ..engine.engine import DebateEngine, EventSink
 from ..engine.replay import ReplayView, view_from_events, view_from_record
 from ..engine.runner import EngineRunner
@@ -123,6 +124,8 @@ def prepare_debate(
         personas={agent: runs.load_snapshot(slug, briefing_set.run_id, agent) for agent in situation.agents},
         briefings={agent: briefing_set.briefings[agent] for agent in situation.agents},
         overrides=situations.load_overrides(slug),
+        # The RUN snapshot, not the current file: a later relations edit never reaches this debate.
+        relations=runs.load_relations(slug, briefing_set.run_id),
     )
     unreviewed = [a for a in situation.agents if not briefing_set.briefings[a].reviewed]
     return PreparedDebate(record=record, unreviewed=unreviewed, layout=layout)
@@ -213,6 +216,8 @@ class ReplayData:
     view: ReplayView | None = None
     events: list[Event] = field(default_factory=list)
     text: str = ""  # legacy transcript
+    relations: RelationSet = field(default_factory=RelationSet)  # snapshot stored in the record
+    names: dict[str, str] = field(default_factory=dict)  # slug -> display name
 
 
 def _find_v2(store: DebateStore, situations: SituationStore, ref: str, situation: str | None) -> tuple[str, str] | None:
@@ -260,7 +265,13 @@ def _load_v2(store: DebateStore, slug: str, debate_id: str) -> ReplayData:
         raise InvalidInput(f"El archivo de replay no es una transcripción válida: {exc}") from exc
     events = store.load_events(slug, debate_id)
     view = view_from_events(events) if events else view_from_record(record)
-    return ReplayData(kind="v2", view=view, events=events)
+    return ReplayData(
+        kind="v2",
+        view=view,
+        events=events,
+        relations=record.relations,
+        names={slug: persona.name for slug, persona in record.personas.items()},
+    )
 
 
 def latest_legacy_transcript(situation: str, layout: DataLayout | None = None) -> Path | None:

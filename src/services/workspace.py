@@ -7,6 +7,7 @@ from typing import Literal
 
 from ..domain.briefing import BriefingSet, Run
 from ..domain.persona import persona_hash
+from ..domain.relations import RelationSet, relations_hash
 from ..domain.situation import Situation
 from ..errors import InvalidInput, NotFound
 from ..storage.debates import DebateStore
@@ -20,6 +21,7 @@ from .briefing import blocking_agents
 # A record still 'running' on disk means the process died, so it counts as interrupted too.
 _UNFINISHED = ("interrupted", "failed", "running", "paused", "voting")
 INTERRUPTED_HINT = "Hay un debate interrumpido: ver o re-ejecutar."
+RELATIONS_STALE_HINT = "Las relaciones cambiaron desde la instantánea de la ejecución; re-ejecuta para aplicarlas."
 
 StepState = Literal["hecho", "pendiente", "bloqueado"]
 
@@ -55,6 +57,7 @@ class WorkspaceStatus:
     steps: list[StepStatus]
     next_action: Action
     stale_agents: list[str] = field(default_factory=list)
+    relations_stale: bool = False
 
     def step(self, key: str) -> StepStatus:
         return next(step for step in self.steps if step.key == key)
@@ -128,6 +131,15 @@ def workspace_status(slug: str, layout: DataLayout | None = None) -> WorkspaceSt
         a for a, persona in loaded.items()
         if run is not None and a in run.persona_hashes and run.persona_hashes[a] != persona_hash(persona)
     ]
+
+    # Relations are snapshotted per run like personas; overrides are not (they never make a run stale).
+    relations_stale = False
+    if run is not None:
+        try:
+            current_relations = situations.load_relations(slug)
+        except InvalidInput:
+            current_relations = RelationSet()  # a damaged file must not break the workspace view
+        relations_stale = run.relations_hash != relations_hash(current_relations, agents)
 
     if not agents:
         cast = StepStatus("cast", "Elenco", "bloqueado", "Primero define los agentes de la situación.")
@@ -224,6 +236,8 @@ def workspace_status(slug: str, layout: DataLayout | None = None) -> WorkspaceSt
             briefing.details.append(
                 f"Cambiaron desde la instantánea de la ejecución: {_join(stale)}; re-ejecuta para aplicarlo."
             )
+        if relations_stale:
+            briefing.details.append(RELATIONS_STALE_HINT)
 
     # -- 4. Debate and 5. Resultado ---------------------------------------------------------
     finished = None
@@ -276,10 +290,14 @@ def workspace_status(slug: str, layout: DataLayout | None = None) -> WorkspaceSt
         next_action = pending.action
     elif pending is not None:  # defensive: a non-done step should always carry an action
         next_action = Action("fix", f"Resolver el paso '{pending.label_es}'", f"{cmd} situation status --name {slug}")
-    elif stale:
+    elif stale or relations_stale:
         next_action = Action(
-            "rerun", "Re-ejecutar con los personajes actuales", f"{cmd} briefing build --situation {slug} --new-run"
+            "rerun",
+            "Re-ejecutar con los personajes actuales" if stale else "Re-ejecutar para aplicar las relaciones",
+            f"{cmd} briefing build --situation {slug} --new-run",
         )
     else:
         next_action = view
-    return WorkspaceStatus(situation=situation, steps=steps, next_action=next_action, stale_agents=stale)
+    return WorkspaceStatus(
+        situation=situation, steps=steps, next_action=next_action, stale_agents=stale, relations_stale=relations_stale
+    )

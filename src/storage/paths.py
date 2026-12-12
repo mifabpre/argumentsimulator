@@ -133,6 +133,9 @@ class DataLayout:
     def overrides_path(self, situation: str) -> Path:
         return safe_join(self.situation_dir(situation), "overrides.json")
 
+    def relations_path(self, situation: str) -> Path:
+        return safe_join(self.situation_dir(situation), "relations.json")
+
     def runs_dir(self, situation: str) -> Path:
         return safe_join(self.situation_dir(situation), "runs")
 
@@ -147,6 +150,9 @@ class DataLayout:
 
     def run_persona_file(self, situation: str, run_id: str, agent: str) -> Path:
         return safe_join(self.run_personas_dir(situation, run_id), f"{validate_slug(agent)}.json")
+
+    def run_relations_path(self, situation: str, run_id: str) -> Path:
+        return safe_join(self.run_dir(situation, run_id), "relations.json")
 
     def briefings_path(self, situation: str, run_id: str) -> Path:
         return safe_join(self.run_dir(situation, run_id), "briefings.json")

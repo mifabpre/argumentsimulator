@@ -21,9 +21,10 @@ from ..domain._util import utc_now_iso
 from ..domain.debate import DebateConfig
 from ..domain.interview import InterviewAnswer, InterviewContext, InterviewLog
 from ..domain.persona import Persona, PersonaCheck, check_persona
+from ..domain.relations import kind_label
 from ..engine.enforcement import max_argument_chars
 from ..engine.protocol import parse_interview_answer, red_line_flag
-from ..errors import InvalidInput, LLMError
+from ..errors import AppError, InvalidInput, LLMError
 from ..llm.port import LLMRuntime
 from ..llm.prompts import (
     CORRECTIVE_INTERVIEW,
@@ -32,6 +33,7 @@ from ..llm.prompts import (
 )
 from ..storage.interviews import InterviewStore
 from ..storage.paths import DataLayout, validate_slug
+from ..storage.personas import PersonaStore
 from ..storage.runs import RunStore
 from ..storage.situations import SituationStore
 from ._common import ProgressCallback, notify, resolve_layout
@@ -88,7 +90,34 @@ def build_context(
             context.briefing_opinion = briefing.opinion or None
             context.briefing_stance = briefing.initial_stance
             context.briefing_confidence = briefing.initial_confidence
+    context.relations = _own_relations(layout, situations, slug, agent, situation.agents)
     return context
+
+
+def _own_relations(
+    layout: DataLayout, situations: SituationStore, slug: str, agent: str, agents: list[str]
+) -> list[dict[str, str]]:
+    """The relations ``agent`` holds (never one held by another agent), as plain dicts."""
+    held = situations.load_relations(slug).active(agents).held_by(agent)
+    if not held:
+        return []
+    personas = PersonaStore(layout)
+    items: list[dict[str, str]] = []
+    for relation in held:
+        try:
+            partner = personas.load(relation.target).persona.name
+        except AppError:
+            partner = relation.target
+        items.append(
+            {
+                "partner": partner,
+                "partner_slug": relation.target,
+                "kind": relation.kind.value,
+                "kind_es": kind_label(relation.kind),
+                "note": relation.note,
+            }
+        )
+    return items
 
 
 def limits_for(context: InterviewContext | None, layout: DataLayout | None = None) -> DebateConfig:

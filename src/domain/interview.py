@@ -25,7 +25,7 @@ class InterviewContext(BaseModel):
     briefing_opinion: str | None = None
     briefing_stance: str | None = None
     briefing_confidence: int | None = None
-    # Filled by the relations phase; always empty until then.
+    # The relations this agent HOLDS (dicts: partner, partner_slug, kind, kind_es, note).
     relations: list[Any] = Field(default_factory=list)
 
 

@@ -11,6 +11,7 @@ from typing import Any
 
 from ..domain.interview import InterviewContext
 from ..domain.persona import ARGUMENT_STYLE_ES, ArgumentStyle, Persona
+from ..domain.relations import MAX_NOTE_CHARS, RELATION_KIND_ES, RelationKind
 
 ARGUMENT_STYLE_OPTIONS = ", ".join(style.value for style in ArgumentStyle)
 
@@ -363,6 +364,11 @@ def _position_line(stance: str, confidence: int, note: str) -> str:
     return f"Tu posición actual: {stance}, confianza {confidence}{extra}."
 
 
+def _relation_block(partner_name: str, kind_es: str, note: str) -> str:
+    line = f"Tu relación con {partner_name}: {kind_es}."
+    return f"{line}\n{wrap_untrusted('RELACIÓN', note)}" if note else line
+
+
 def build_first_turn_prompt(
     round_no: int,
     partner_name: str,
@@ -375,13 +381,20 @@ def build_first_turn_prompt(
     waited: bool,
     partner_turns: list[tuple[str, str, bool]],
     note: str = "",
+    relation: tuple[str, str] | None = None,
 ) -> str:
-    """First prompt of an agent in a discussion: the partner's public profile and nothing else."""
+    """First prompt of an agent in a discussion: the partner's public profile and nothing else.
+
+    ``relation`` is ``(kind_es, note)``: the relation THIS agent holds about the partner. With
+    ``None`` the output is byte-identical to a situation without relations.
+    """
     parts = [
         f"{FIRST_TURN_HEADER}\n"
         f"Nueva discusión privada (ronda {round_no}) con {partner_name}, {partner_archetype}. "
         "Solo vosotros dos y el moderador la veis."
     ]
+    if relation is not None:
+        parts.append(_relation_block(partner_name, *relation))
     if waited:
         parts.append(f"Esperaste la ronda {round_no - 1}: no hablaste con nadie.")
     if facts:
@@ -427,8 +440,13 @@ def build_plenary_prompt(
     facts: list[str],
     first: bool,
     note: str = "",
+    relations: list[tuple[str, str, str]] | None = None,
 ) -> str:
-    """Plenary turn: every plenary message since this agent last spoke, with speaker names."""
+    """Plenary turn: every plenary message since this agent last spoke, with speaker names.
+
+    ``relations`` are ``(speaker_name, kind_es, note)`` of the speakers this agent hears for
+    the first time here; only this agent's own relations are ever passed.
+    """
     parts = [PLENARY_HEADER]
     if first:
         parts.append(
@@ -440,6 +458,11 @@ def build_plenary_prompt(
     if messages:
         body = "\n".join(f"{name}:\n{wrap_untrusted('MENSAJE', text)}" for name, text in messages)
         parts.append("Mensajes del pleno hasta ahora:\n" + body)
+    if relations:
+        parts.append(
+            "Tus relaciones con quienes hablan:\n"
+            + "\n".join(_relation_block(name, kind, text) for name, kind, text in relations)
+        )
     parts.append(_position_line(stance, confidence, note))
     parts.append(TURN_REMINDER)
     return "\n\n".join(parts)
@@ -509,6 +532,12 @@ def _interview_context_block(context: InterviewContext) -> str:
         )
     if context.briefing_opinion:
         parts.append(f"Tu opinión de partida:\n{wrap_untrusted('OPINIÓN', context.briefing_opinion)}")
+    if context.relations:
+        lines = [
+            _relation_block(str(item.get("partner", "")), str(item.get("kind_es", "")), str(item.get("note", "")))
+            for item in context.relations
+        ]
+        parts.append("Tus relaciones con otros personajes de la situación:\n" + "\n".join(lines))
     if context.briefing_stance:
         confidence = (
             f", confianza {context.briefing_confidence}" if context.briefing_confidence is not None else ""
@@ -541,3 +570,34 @@ def build_interview_priming_prompt(
 
 def build_interview_question_prompt(question: str) -> str:
     return f"{INTERVIEW_QUESTION_HEADER}\n{wrap_untrusted('PREGUNTA', question)}\n\n{INTERVIEW_REMINDER}"
+
+
+# ======================================================================================
+# Relations between personas: LLM proposal (the brief and public persona traits only).
+# ======================================================================================
+
+RELATIONS_PROPOSAL_HEADER = "=== PROPUESTA DE RELACIONES ==="
+
+
+def build_relations_proposal_prompt(brief: str, agents: list[Persona]) -> str:
+    """Ask for plausible directed relations. Never receives private texts (decision A24)."""
+    kinds = ", ".join(f'"{kind.value}" ({RELATION_KIND_ES[kind]})' for kind in RelationKind)
+    roster = "\n".join(
+        f"- {agent.slug} ({agent.name}, {agent.archetype}): valores: {'; '.join(agent.values)}"
+        for agent in agents
+    )
+    return (
+        f"{RELATIONS_PROPOSAL_HEADER}\n"
+        "Propón relaciones DIRIGIDAS entre los personajes de esta situación: quién tiene qué "
+        "relación hacia quién. Solo las que se desprendan con claridad del brief y de los "
+        "personajes; no inventes una para cada pareja.\n\n"
+        f"=== BRIEF COMPARTIDO DE LA SITUACIÓN ===\n{wrap_untrusted('BRIEF', brief)}\n\n"
+        f"=== PERSONAJES (usa estos identificadores) ===\n{roster}\n\n"
+        "Devuelve UN array JSON y NADA más. Cada elemento tiene EXACTAMENTE estas claves:\n"
+        '{"source": "<identificador de quien tiene la relación>", '
+        '"target": "<identificador del otro personaje>", '
+        f'"kind": "<uno de: {kinds}>", '
+        f'"note": "<matiz breve, máximo {MAX_NOTE_CHARS} caracteres>"}}\n'
+        "source y target deben ser distintos. Como mucho una relación por cada par (source, target). "
+        "Si no hay ninguna clara, devuelve []. Escribe la nota en el idioma del brief."
+    )

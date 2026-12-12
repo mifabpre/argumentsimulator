@@ -231,6 +231,10 @@ def _review_action(ctx: Context, slug: str, agent: str, names: dict[str, str], c
 
 def briefing_screen(ctx: Context, slug: str) -> None:
     """Menu of step 3."""
+    from .relations_screen import (
+        relations_screen,  # late import: that screen reuses ``agent_names`` from here
+    )
+
     while True:
         ctx.breadcrumb(slug, "briefing")
         try:
@@ -241,6 +245,7 @@ def briefing_screen(ctx: Context, slug: str) -> None:
                 "Paso 3 · Briefing",
                 [
                     ("overrides", "o) Fijar opiniones (postura, confianza u opinión) antes de generar"),
+                    ("relations", "l) Relaciones entre personajes (opcional)"),
                     ("build", "g) Generar briefings"),
                     ("review", "r) Revisar briefings"),
                     ("rerun", "n) Re-ejecutar con el elenco actual (ejecución nueva)"),
@@ -253,6 +258,7 @@ def briefing_screen(ctx: Context, slug: str) -> None:
             return
         actions = {
             "overrides": lambda: overrides_flow(ctx, slug),
+            "relations": lambda: relations_screen(ctx, slug),
             "build": lambda: build_flow(ctx, slug),
             "review": lambda: review_flow(ctx, slug),
             "rerun": lambda: build_flow(ctx, slug, new_run=True),
