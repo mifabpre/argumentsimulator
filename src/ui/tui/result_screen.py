@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from rich.text import Text
+
 from ...errors import AppError, NotFound
 from ...services import debates as debate_service
 from ...services._common import resolve_layout
 from ...storage.debates import DebateStore
 from ..input import Cancelled
-from ..render import outcome_lines, record_red_flags, vote_table
+from ..render import name_styles_for, outcome_lines, record_red_flags, styled_log_line, vote_table
 from .context import Context, guarded
 from .replay_screen import export_markdown, replay_screen
 
@@ -28,13 +30,15 @@ def show_result(ctx: Context, situation: str, ref: str) -> None:
     flags = record_red_flags(record)
     if flags:
         ctx.say("Líneas rojas señaladas:")
+        styles = name_styles_for(names)
         for line in flags:
-            ctx.say(f"  ⚑ {line}")
+            ctx.console.print(Text("  ⚑ ").append_text(styled_log_line(line, styles)))
 
 
 def result_screen(ctx: Context, slug: str) -> None:
     """Pick a debate of this situation (all runs) and look at its result, replay or export."""
     while True:
+        ctx.breadcrumb(slug, "resultado")
         try:
             summaries = [s for s in debate_service.list_debates(slug)]
         except AppError as exc:

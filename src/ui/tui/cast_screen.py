@@ -193,6 +193,7 @@ def pick_flow(ctx: Context, slug: str) -> None:
 def cast_screen(ctx: Context, slug: str) -> None:
     """Menu of step 2 for a situation."""
     while True:
+        ctx.breadcrumb(slug, "cast")
         try:
             _show_status(ctx, slug)
             choice = ctx.prompter.choose(

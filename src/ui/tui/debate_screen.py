@@ -22,9 +22,17 @@ from ...engine.runner import EngineRunner
 from ...errors import AppError
 from ...services import debates as debate_service
 from ...services import situations as situation_service
+from ..console import agent_styles, help_text
 from ..input import Cancelled
 from ..plain import UsageError, parse_command, run_plain
-from ..render import DebateView, debate_panel, outcome_lines, render_to_ansi, vote_table
+from ..render import (
+    DebateView,
+    agent_name_text,
+    debate_panel,
+    outcome_lines,
+    render_to_ansi,
+    vote_table,
+)
 from .context import Context, close_when_stopped
 
 COMMAND_NAMES = ("pause", "resume", "step", "more", "fact", "ask", "status", "help", "vote", "close", "log", "q")
@@ -147,7 +155,7 @@ class DebateScreen:
         word = word.lower()
         rest = rest.strip()
         if word == "help":
-            console.print(HELP, markup=False)
+            console.print(help_text(HELP))
             return True
         if word == "status":
             self.show_status()
@@ -243,16 +251,17 @@ class DebateScreen:
                 discussion["status"],
             )
         console.print(table)
+        styles = agent_styles(names)
         stances = Table(box=box.SIMPLE_HEAD)
         stances.add_column("Agente")
         stances.add_column("Postura actual")
         for slug, (stance, confidence) in snap["stances"].items():
-            stances.add_row(escape(names.get(slug, slug)), f"{display_stance(stance)} {confidence}")
+            stances.add_row(agent_name_text(names.get(slug, slug), styles.get(slug)), f"{display_stance(stance)} {confidence}")
         console.print(stances)
 
     def show_log(self) -> None:
-        for line in self.view.log_lines():
-            self.ctx.console.print(line, markup=False, soft_wrap=True)
+        for line in self.view.styled_log():
+            self.ctx.console.print(line, soft_wrap=True)
 
     def toolbar(self):
         from prompt_toolkit.application import get_app
@@ -420,6 +429,7 @@ def run_debate_screen(ctx: Context, runner: EngineRunner) -> int:
 
 def start_debate_flow(ctx: Context, slug: str, start: Callable[..., object] | None = None) -> None:
     """Settings -> confirm if briefings are unreviewed -> prepare -> run the debate screen."""
+    ctx.breadcrumb(slug, "debate")
     try:
         settings = settings_form(ctx, slug)
         prepared = debate_service.prepare_debate(slug, settings)

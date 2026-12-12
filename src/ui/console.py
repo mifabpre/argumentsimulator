@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import sys
+import zlib
+from collections.abc import Iterable
 from typing import TextIO
 
 from rich.console import Console
+from rich.text import Text
 from rich.theme import Theme
 
 THEME = Theme(
@@ -18,8 +22,36 @@ THEME = Theme(
         "hint": "dim",
         "next": "bold cyan",
         "title": "bold",
+        "key": "bold cyan",
+        "crumb.current": "bold cyan",
+        "crumb.dim": "dim",
+        # Agents get one of these by position in the cast; red is reserved for errors.
+        "agent.0": "cyan",
+        "agent.1": "green",
+        "agent.2": "yellow",
+        "agent.3": "bright_blue",
+        "agent.4": "bright_magenta",
+        "agent.5": "bright_cyan",
+        "moderator": "bold white on magenta",
     }
 )
+
+AGENT_PALETTE_SIZE = 6
+MODERATOR_STYLE = "moderator"
+
+
+def agent_style(index_or_name: int | str) -> str:
+    """Theme style of an agent: by position in the cast (stable) or, for a bare name, by a stable hash."""
+    if isinstance(index_or_name, int):
+        index = index_or_name
+    else:
+        index = zlib.crc32(index_or_name.encode("utf-8"))
+    return f"agent.{index % AGENT_PALETTE_SIZE}"
+
+
+def agent_styles(slugs: Iterable[str]) -> dict[str, str]:
+    """Slug -> style, by position in ``slugs`` (the cast order), so every screen agrees."""
+    return {slug: agent_style(index) for index, slug in enumerate(slugs)}
 
 _console: Console | None = None
 
@@ -42,6 +74,40 @@ def make_console(
         force_terminal=False if plain else None,
         soft_wrap=False,
     )
+
+
+_MENU_ITEM = re.compile(r"^(\S+?\))(\s.*)$")
+
+
+def menu_text(line: str, indent: str = "") -> Text:
+    """A menu line (``"1) abrir · n) nueva"``) as Text with each ``key)`` in the ``key`` style."""
+    text = Text(indent)
+    for position, item in enumerate(line.split(" · ")):
+        if position:
+            text.append(" · ", style="hint")
+        match = _MENU_ITEM.match(item)
+        if match:
+            text.append(match.group(1), style="key")
+            text.append(match.group(2))
+        else:
+            text.append(item)
+    return text
+
+
+def help_text(block: str) -> Text:
+    """A help block whose indented lines start with a command: the command gets the ``key`` style."""
+    text = Text()
+    for number, line in enumerate(block.split("\n")):
+        if number:
+            text.append("\n")
+        match = re.match(r"^(\s+)(\S+(?: <\S+>| \[\S+\])*)(\s{2,}.*)$", line)
+        if match:
+            text.append(match.group(1))
+            text.append(match.group(2), style="key")
+            text.append(match.group(3))
+        else:
+            text.append(line)
+    return text
 
 
 def get_console() -> Console:

@@ -6,6 +6,7 @@ event log) so the debate screen only draws it; the engine knows nothing about re
 
 from __future__ import annotations
 
+import re
 import threading
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
@@ -23,10 +24,64 @@ from ..domain.debate import DebateRecord, Outcome, Vote
 from ..domain.events import Event
 from ..domain.stance import display_stance
 from ..engine.replay import END_REASON_ES, describe_event
-from ..services.workspace import StepStatus, WorkspaceStatus
+from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
+from .console import MODERATOR_STYLE, THEME, agent_styles
 
 STATE_SYMBOL = {"hecho": ("✔", "ok"), "pendiente": ("…", "pending"), "bloqueado": ("✖", "blocked")}
 STATE_PLAIN = {"hecho": "[hecho]", "pendiente": "[pendiente]", "bloqueado": "[bloqueado]"}
+
+
+# --------------------------------------------------------------------------- colors
+
+
+_MODERATOR_WORD = re.compile(r"\bmoderador\b", re.IGNORECASE)
+
+
+def styled_log_line(line: str, name_styles: Mapping[str, str]) -> Text:
+    """A log/transcript line with each agent name in its style and "moderador" in the moderator style.
+
+    ``name_styles`` maps display name -> theme style. Indented lines (the argument body of a turn)
+    stay in the default color so the message itself is easy to read.
+    """
+    text = Text(line)
+    offset = 0
+    for part in line.split("\n"):
+        if part and not part[0].isspace():
+            # Shortest names first so a longer name that contains a shorter one wins.
+            # Names under 3 chars are skipped: they would color common words ("A veces").
+            for name in sorted((n for n in name_styles if len(n) >= 3), key=len):
+                for match in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", part):
+                    text.stylize(name_styles[name], offset + match.start(), offset + match.end())
+            for match in _MODERATOR_WORD.finditer(part):
+                text.stylize(MODERATOR_STYLE, offset + match.start(), offset + match.end())
+        offset += len(part) + 1
+    return text
+
+
+def name_styles_for(names: Mapping[str, str]) -> dict[str, str]:
+    """Display name -> style, from a slug -> name mapping in cast order."""
+    slug_styles = agent_styles(names)
+    return {name: slug_styles[slug] for slug, name in names.items()}
+
+
+def agent_name_text(name: str, style: str | None) -> Text:
+    return Text(name, style=style or "")
+
+
+def breadcrumb_text(step_key: str, situation: str | None = None) -> Text:
+    """``Paso 3/5 · Briefing`` plus the whole trail, the current step highlighted and the rest dimmed."""
+    keys = [key for key, _ in STEP_LABELS]
+    position = keys.index(step_key)
+    text = Text()
+    if situation:
+        text.append(f"{situation} · ", style="title")
+    text.append(f"Paso {position + 1}/{len(keys)} · {STEP_LABELS[position][1]}", style="crumb.current")
+    text.append("   ")
+    for index, (_key, label) in enumerate(STEP_LABELS):
+        if index:
+            text.append(" > ", style="crumb.dim")
+        text.append(label, style="crumb.current" if index == position else "crumb.dim")
+    return text
 
 
 # --------------------------------------------------------------------------- workspace
@@ -93,13 +148,14 @@ def vote_table(votes: Sequence[Vote], names: Mapping[str, str]) -> Table:
     table.add_column("Voto")
     table.add_column("Confianza", justify="right")
     table.add_column("Nota")
+    styles = agent_styles(names)
     for vote in votes:
-        name = names.get(vote.agent, vote.agent)
+        name = agent_name_text(names.get(vote.agent, vote.agent), styles.get(vote.agent))
         if vote.status != "ok" or vote.choice is None:
-            table.add_row(escape(name), "sin respuesta", "-", "")
+            table.add_row(name, "sin respuesta", "-", "")
         else:
             confidence = "-" if vote.confidence is None else str(vote.confidence)
-            table.add_row(escape(name), display_stance(vote.choice), confidence, escape(vote.note))
+            table.add_row(name, display_stance(vote.choice), confidence, escape(vote.note))
     return table
 
 
@@ -273,6 +329,16 @@ class DebateView:
             lines = list(self.log)
         return lines if last is None else lines[-last:]
 
+    def styled_log(self, last: int | None = None) -> list[Text]:
+        """``log_lines`` with agent names and the moderator colored."""
+        with self._lock:
+            styles = name_styles_for(self.names)
+        return [styled_log_line(line, styles) for line in self.log_lines(last)]
+
+    def name_styles(self) -> dict[str, str]:
+        with self._lock:
+            return name_styles_for(self.names)
+
     def prompt_text(self) -> str:
         with self._lock:
             return f"ronda {self.round_no} · {self.state}> "
@@ -296,20 +362,26 @@ def pair_table(view: DebateView) -> Table:
     table.add_column("Estado")
     table.add_column("Último movimiento")
     table.add_column("Marcas", no_wrap=True)
+    styles = agent_styles(view.names)
+    name_styles = view.name_styles()
     for row in view.current_rows():
         a, b = row.agents
-        names = f"{view._name(a)} y {view._name(b)}"
+        names = Text()
+        names.append(view._name(a), style=styles.get(a, ""))
+        names.append(" y ")
+        names.append(view._name(b), style=styles.get(b, ""))
         turns = f"{row.done.get(a, 0)}/{row.done.get(b, 0)} de {row.budget.get(a, 0)}"
-        state = row.state if row.ended else (
-            f"habla {view._name(row.speaking)}" if row.speaking else row.state
-        )
+        state = Text(row.state)
+        if not row.ended and row.speaking:
+            state = Text("habla ")
+            state.append(view._name(row.speaking), style=styles.get(row.speaking, ""))
         marks = []
         if row.red_line:
             marks.append("⚑ línea roja")
         if row.wants_end and not row.ended:
             marks.append("↯ quiere terminar")
         table.add_row(
-            str(row.number), escape(names), turns, escape(state), escape(row.last_move), " ".join(marks)
+            str(row.number), names, turns, state, styled_log_line(row.last_move, name_styles), " ".join(marks)
         )
     return table
 
@@ -319,10 +391,10 @@ def debate_panel(view: DebateView, log_lines: int = 8) -> RenderableType:
     parts: list[RenderableType] = [Text(view.header_text(), style="title")]
     if view.rows:
         parts.append(pair_table(view))
-    tail = view.log_lines(log_lines)
+    tail = view.styled_log(log_lines)
     if tail:
         parts.append(Text("Registro", style="hint"))
-        parts.extend(Text(line) for line in tail)
+        parts.extend(tail)
     return Panel(Group(*parts), title="Debate · MODO DEMO" if view.demo else "Debate", title_align="left", box=box.ROUNDED)
 
 
@@ -331,6 +403,8 @@ def render_to_ansi(renderable: RenderableType, width: int) -> str:
     import io
 
     buffer = io.StringIO()
-    console = Console(file=buffer, force_terminal=True, width=width, color_system="standard", highlight=False)
+    console = Console(
+        file=buffer, force_terminal=True, width=width, color_system="standard", highlight=False, theme=THEME
+    )
     console.print(renderable)
     return buffer.getvalue().rstrip("\n")

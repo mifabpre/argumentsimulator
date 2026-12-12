@@ -10,6 +10,7 @@ from ...errors import AppError, InvalidInput
 from ...services import debates as debate_service
 from ...storage.jsonio import write_text_atomic
 from ..input import Cancelled
+from ..render import name_styles_for, styled_log_line
 from .context import Context
 
 
@@ -56,11 +57,12 @@ def replay_screen(ctx: Context, ref: str, situation: str | None = None) -> None:
             ctx.error(exc)
         return
     names = event_names(data.events)
+    styles = name_styles_for(names)
     for event in data.events:
         line = describe_event(event, names)
         if line is None:
             continue
-        ctx.console.print(line, markup=False, soft_wrap=True)
+        ctx.console.print(styled_log_line(line, styles), soft_wrap=True)
         if mode == "step":
             try:
                 answer = ctx.prompter.read("[Enter = siguiente, t = el resto, q = salir] ").strip().lower()

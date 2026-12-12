@@ -173,11 +173,11 @@ class Prompter:
         for index, (key, label) in enumerate(options, start=1):
             if len(label) > 3 and label[1:3] == ") ":  # "g) Generar": the letter is a shortcut
                 shortcuts[label[0].lower()] = key
-                self.console.print(f"  {escape(label)}")
+                self.console.print(ui_console.menu_text(label, indent="  "))
             else:
-                self.console.print(f"  {index}) {escape(label)}")
+                self.console.print(ui_console.menu_text(f"{index}) {label}", indent="  "))
         if allow_back:
-            self.console.print("  b) Volver")
+            self.console.print(ui_console.menu_text("b) Volver", indent="  "))
         keys = [key for key, _ in options]
         while True:
             answer = self.read("> ", keys).strip()

@@ -47,7 +47,7 @@ def show_start(ctx: Context, rows: list[tuple[str, str, str]]) -> None:
     for index, (_slug, title, summary) in enumerate(rows, start=1):
         table.add_row(str(index), escape(title), escape(summary))
     ctx.console.print(table if rows else "Todavía no hay situaciones. Crea una con 'n'.")
-    ctx.say("Número) abrir · n) nueva situación · t) herramientas · h) ayuda · q) salir")
+    ctx.menu("Número) abrir · n) nueva situación · t) herramientas · h) ayuda · q) salir")
 
 
 def run_tui(ctx: Context) -> int:

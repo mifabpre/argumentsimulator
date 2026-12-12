@@ -64,6 +64,22 @@ class Context:
     def say(self, text: str = "") -> None:
         self.console.print(text, markup=False)
 
+    def menu(self, line: str) -> None:
+        """Print a ``key) label · key) label`` line with the keys highlighted."""
+        self.console.print(ui_console.menu_text(line))
+
+    def breadcrumb(self, slug: str, step_key: str) -> None:
+        """The ``Paso N/5 · Nombre`` header of a workspace step screen."""
+        from ...services import situations as situation_service
+        from ..render import breadcrumb_text
+
+        try:
+            situation = situation_service.get(slug)
+            title: str | None = situation.title or situation.slug
+        except AppError:
+            title = None
+        self.console.print(breadcrumb_text(step_key, title))
+
     def pause(self, message: str = "Pulsa Enter para continuar") -> None:
         """Wait for Enter; Ctrl+C or EOF just continue."""
         try:

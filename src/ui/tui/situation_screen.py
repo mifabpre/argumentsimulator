@@ -106,6 +106,7 @@ def manage_agents(ctx: Context, slug: str) -> None:
 def situation_screen(ctx: Context, slug: str) -> None:
     """Menu of step 1. Every action saves as it goes."""
     while True:
+        ctx.breadcrumb(slug, "situacion")
         try:
             choice = ctx.prompter.choose(
                 "Paso 1 · Situación",

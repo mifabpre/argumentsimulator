@@ -67,7 +67,7 @@ def workspace_screen(ctx: Context, slug: str) -> None:
             return
         ctx.demo_banner()
         ctx.console.print(workspace_panel(status))
-        ctx.say("Enter) siguiente paso sugerido · 1-5) abrir un paso · r) re-ejecutar · t) herramientas · b) volver")
+        ctx.menu("Enter) siguiente paso sugerido · 1-5) abrir un paso · r) re-ejecutar · t) herramientas · b) volver")
         try:
             answer = ctx.prompter.read("> ").strip().lower()
         except Cancelled:

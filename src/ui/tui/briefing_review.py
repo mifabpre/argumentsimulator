@@ -232,6 +232,7 @@ def _review_action(ctx: Context, slug: str, agent: str, names: dict[str, str], c
 def briefing_screen(ctx: Context, slug: str) -> None:
     """Menu of step 3."""
     while True:
+        ctx.breadcrumb(slug, "briefing")
         try:
             status = workspace_status(slug)
             step = status.step("briefing")
