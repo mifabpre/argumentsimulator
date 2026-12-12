@@ -11,7 +11,7 @@ from ...services import situations as situation_service
 from ...services.workspace import workspace_status
 from ..input import Cancelled, EndOfInput
 from .context import Context, guarded
-from .situation_screen import new_situation
+from .situation_screen import duplicate_situation, new_situation
 from .tools import tools_menu
 from .workspace import workspace_screen
 
@@ -47,7 +47,7 @@ def show_start(ctx: Context, rows: list[tuple[str, str, str]]) -> None:
     for index, (_slug, title, summary) in enumerate(rows, start=1):
         table.add_row(str(index), escape(title), escape(summary))
     ctx.console.print(table if rows else "Todavía no hay situaciones. Crea una con 'n'.")
-    ctx.menu("Número) abrir · n) nueva situación · t) herramientas · h) ayuda · q) salir")
+    ctx.menu("Número) abrir · n) nueva situación · d) duplicar una situación · t) herramientas · h) ayuda · q) salir")
 
 
 def run_tui(ctx: Context) -> int:
@@ -81,9 +81,13 @@ def run_tui(ctx: Context) -> int:
             slug = guarded(ctx, lambda: new_situation(ctx))
             if slug:
                 workspace_screen(ctx, slug)
+        elif lowered == "d":
+            slug = guarded(ctx, lambda: duplicate_situation(ctx))
+            if slug:
+                workspace_screen(ctx, slug)
         elif answer.isdigit() and 1 <= int(answer) <= len(rows):
             workspace_screen(ctx, rows[int(answer) - 1][0])
         elif any(slug == answer for slug, _, _ in rows):
             workspace_screen(ctx, answer)
         elif answer:
-            ctx.prompter.warn("Opción no reconocida. Escribe el número de una situación, n, t, h o q.")
+            ctx.prompter.warn("Opción no reconocida. Escribe el número de una situación, n, d, t, h o q.")

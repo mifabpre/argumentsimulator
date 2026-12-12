@@ -17,11 +17,11 @@ from ..domain.persona import (
     PersonaCheck,
     check_persona,
 )
-from ..errors import InvalidInput, LLMError
+from ..errors import Conflict, InvalidInput, LLMError
 from ..llm.parsing import extract_json_array, extract_json_object
 from ..llm.port import LLMRuntime
 from ..llm.prompts import build_cast_prompt, build_persona_proposal_prompt
-from ..storage.paths import DataLayout, slugify, validate_slug
+from ..storage.paths import DataLayout, slug_from_input, slugify, validate_slug
 from ..storage.personas import PersonaStore
 from ..storage.situations import SituationStore
 from ._common import MAX_AGENTS, ProgressCallback, notify, resolve_layout
@@ -218,3 +218,47 @@ def edit_field(draft: dict[str, Any], field_name: str, raw_value: str) -> dict[s
         updated[field_name] = raw_value.strip()
     updated["params_reviewed"] = False
     return updated
+
+
+def duplicate_draft(
+    source_slug: str,
+    new_name: str,
+    new_slug: str | None = None,
+    layout: DataLayout | None = None,
+) -> dict[str, Any]:
+    """A draft that clones a saved persona under a new name and slug. Nothing is saved.
+
+    Every other field, extra fields included, is kept. The draft has ``params_reviewed=False``,
+    ``cloned_from=source_slug`` and no ``updated_at``. The user reviews it and only
+    ``save_reviewed`` writes it. An existing target slug is a ``Conflict``.
+    """
+    layout = resolve_layout(layout)
+    store = PersonaStore(layout)
+    source = store.load(source_slug)
+    name = new_name.strip()
+    if not name:
+        raise InvalidInput("El nombre del nuevo personaje no puede estar vacío.")
+    slug = slug_from_input(new_slug if new_slug and new_slug.strip() else name)
+    if store.exists(slug):
+        raise Conflict(f"El personaje '{slug}' ya existe.")
+    draft = dict(source.raw)
+    draft["slug"] = slug
+    draft["name"] = name
+    draft["params_reviewed"] = False
+    draft["cloned_from"] = source.persona.slug
+    draft.pop("updated_at", None)
+    return draft
+
+
+def save_duplicate_unreviewed(draft: dict[str, Any], layout: DataLayout | None = None) -> Persona:
+    """Save a duplicate draft as NOT reviewed (CLI only, like ``generate``). Never overwrites."""
+    layout = resolve_layout(layout)
+    try:
+        persona = check_persona(draft).persona
+    except ValidationError as exc:
+        raise InvalidInput(f"El personaje no es válido: {exc}") from exc
+    validate_slug(persona.slug)
+    persona.params_reviewed = False
+    persona.updated_at = utc_now_iso()
+    PersonaStore(layout).save(persona, overwrite=False)
+    return persona

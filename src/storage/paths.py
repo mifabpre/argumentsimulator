@@ -99,6 +99,10 @@ class DataLayout:
         return safe_join(self.root, "logs")
 
     @property
+    def tmp_dir(self) -> Path:
+        return safe_join(self.root, "tmp")
+
+    @property
     def interviews_dir(self) -> Path:
         return safe_join(self.root, "interviews")
 

@@ -11,9 +11,10 @@ from ...storage.migration import migrate_legacy
 from ...storage.paths import DataLayout
 from ..input import Cancelled, resolve_editor
 from ..render import persona_table
-from .cast_screen import edit_flow
+from .cast_screen import duplicate_flow, edit_flow
 from .context import Context, guarded
 from .replay_screen import replay_screen
+from .situation_screen import duplicate_situation
 
 
 def list_personas(ctx: Context) -> None:
@@ -96,7 +97,9 @@ def tools_menu(ctx: Context) -> None:
                 [
                     ("personajes", "Ver los personajes del elenco"),
                     ("editar", "Editar un personaje"),
+                    ("duplicarp", "Duplicar un personaje"),
                     ("situaciones", "Ver todas las situaciones"),
+                    ("duplicars", "Duplicar una situación"),
                     ("debates", "Ver todos los debates (incluidos los antiguos)"),
                     ("repetir", "Repetir un debate guardado"),
                     ("migrar", "Migrar situaciones antiguas"),
@@ -108,7 +111,9 @@ def tools_menu(ctx: Context) -> None:
         actions = {
             "personajes": lambda: list_personas(ctx),
             "editar": lambda: edit_flow(ctx, None),
+            "duplicarp": lambda: duplicate_flow(ctx, None),
             "situaciones": lambda: list_situations(ctx),
+            "duplicars": lambda: duplicate_situation(ctx),
             "debates": lambda: list_debates(ctx),
             "repetir": lambda: replay_any(ctx),
             "migrar": lambda: run_migration(ctx),

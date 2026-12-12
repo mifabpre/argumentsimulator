@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+import uuid
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -11,9 +14,9 @@ from ..domain._util import utc_now_iso
 from ..domain.overrides import OverrideSet
 from ..domain.relations import RelationSet
 from ..domain.situation import Situation
-from ..errors import InvalidInput, NotFound
+from ..errors import Conflict, InvalidInput, NotFound
 from .jsonio import read_json_tolerant, write_json_atomic, write_text_atomic
-from .paths import DataLayout, validate_slug
+from .paths import DataLayout, safe_join, validate_slug
 
 logger = logging.getLogger(__name__)
 
@@ -140,3 +143,65 @@ class SituationStore:
         target = self.layout.relations_path(slug)
         write_json_atomic(target, relations.model_dump(mode="json"))
         return target
+
+    # -- duplicate ------------------------------------------------------------------
+
+    def copy_situation(
+        self, source: str, target: str, situation: Situation, brief: str | None = None
+    ) -> Path:
+        """Copy the user-authored files of ``source`` into a new situation ``target``.
+
+        The copy is built in ``<data_root>/tmp/dup-<hex>/`` and moved into place with one
+        ``os.replace``, so ``situations/`` never holds a partial copy. Copied as they are:
+        ``private/*.md``, ``overrides.json`` and ``relations.json``. ``situation.json`` is
+        written from ``situation``. The brief is ``brief`` when given, else the source file.
+        Never copied: ``runs/``, ``debates/`` and ``opinions.json``. The source is only read.
+        An existing ``target`` is a ``Conflict``; nothing is overwritten.
+        """
+        source = validate_slug(source)
+        target = validate_slug(target)
+        layout = self.layout
+        source_dir = layout.situation_dir(source)
+        destination = layout.situation_dir(target)
+        if not source_dir.is_dir():
+            raise NotFound(f"La situación '{source}' no existe.")
+        if destination.exists():
+            if destination.is_dir() and not any(destination.iterdir()):
+                destination.rmdir()  # an empty leftover folder is not a situation
+            else:
+                raise Conflict(f"La situación '{target}' ya existe.")
+
+        staging = safe_join(layout.tmp_dir, f"dup-{uuid.uuid4().hex}")
+        staging.mkdir(parents=True)
+        try:
+            write_json_atomic(staging / "situation.json", situation.model_dump(mode="json"))
+            if brief is not None:
+                write_text_atomic(staging / "brief.md", brief.strip() + "\n")
+            elif layout.brief_path(source).is_file():
+                shutil.copyfile(layout.brief_path(source), staging / "brief.md")
+            for name in ("overrides.json", "relations.json"):
+                original = safe_join(source_dir, name)
+                if original.is_file():
+                    shutil.copyfile(original, staging / name)
+            private_dir = layout.private_dir(source)
+            if private_dir.is_dir():
+                (staging / "private").mkdir()
+                for original in sorted(private_dir.glob("*.md")):
+                    # safe_join resolves symlinks: one that points outside is refused (InvalidInput)
+                    safe_original = safe_join(private_dir, original.name)
+                    if safe_original.is_file():
+                        shutil.copyfile(safe_original, safe_join(staging / "private", original.name))
+            layout.situations_dir.mkdir(parents=True, exist_ok=True)
+            os.replace(staging, destination)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            try:
+                layout.tmp_dir.rmdir()  # only succeeds when empty
+            except OSError:
+                pass
+            raise
+        try:
+            layout.tmp_dir.rmdir()
+        except OSError:
+            pass
+        return destination

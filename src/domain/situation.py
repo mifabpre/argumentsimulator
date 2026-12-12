@@ -20,6 +20,7 @@ class Situation(BaseModel):
     current_run_id: str | None = None
     debate_defaults: DebateConfig = Field(default_factory=DebateConfig)
     migrated_from: str | None = None
+    duplicated_from: str | None = None
 
 
 __all__ = ["AgentOverride", "OverrideSet", "Situation"]

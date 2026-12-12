@@ -162,4 +162,38 @@ def new_situation(ctx: Context) -> str | None:
     return slug
 
 
-__all__ = ["Back", "edit_brief", "edit_private", "manage_agents", "new_situation", "pick_personas", "situation_screen"]
+def duplicate_situation(ctx: Context) -> str | None:
+    """Copy a situation (brief, private texts, agents, overrides, relations) without runs or debates.
+
+    Nothing is written until the final ``duplicate`` call, so Ctrl+C before it leaves no trace.
+    """
+    situations = situation_service.list_situations()
+    if not situations:
+        ctx.say("No hay situaciones para duplicar.")
+        return None
+    prompter = ctx.prompter
+    try:
+        source = prompter.choose("¿Qué situación duplicas?", [(s.slug, f"{s.slug}: {s.title or s.slug}") for s in situations])
+        title = prompter.ask_line("Nombre de la copia")
+        slug = slug_from_input(title)
+        if situation_service.situation_exists(title):
+            ctx.say(f"La situación '{slug}' ya existe: no se sobrescribe. Elige otro nombre.")
+            return None
+        brief: str | None = None
+        if prompter.confirm("¿Editar el brief antes de guardar la copia?"):
+            current = SituationStore(resolve_layout()).read_brief(source)
+            brief = prompter.ask_multiline(f"Brief de la copia '{slug}'", initial=current)
+        situation_service.duplicate(source, title, brief=brief)
+    except Back:
+        return None
+    except Cancelled:
+        ctx.say("Cancelado: no se creó nada.")
+        return None
+    except AppError as exc:
+        ctx.error(exc)
+        return None
+    ctx.say(f"Copia '{slug}' creada sin ejecuciones ni debates. Genera los briefings en el paso 3.")
+    return slug
+
+
+__all__ = ["Back", "duplicate_situation", "edit_brief", "edit_private", "manage_agents", "new_situation", "pick_personas", "situation_screen"]

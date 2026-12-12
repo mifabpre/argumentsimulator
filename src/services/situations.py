@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..domain._util import utc_now_iso
 from ..domain.situation import Situation
 from ..errors import Conflict, InvalidInput
 from ..storage.paths import DataLayout, slug_from_input
@@ -138,3 +139,42 @@ def remove_agent(slug: str, agent: str, layout: DataLayout | None = None) -> Sit
     situation.agents.remove(agent)
     store.save(situation)
     return situation
+
+
+def duplicate(
+    source_slug: str,
+    new_title: str,
+    brief: str | None = None,
+    layout: DataLayout | None = None,
+) -> Situation:
+    """Copy a situation under a new title (no LLM, no runs, no debates).
+
+    Keeps agents, debate defaults, extra fields, the brief (or ``brief`` when given),
+    ``private/*.md``, ``overrides.json`` and ``relations.json``. The copy has no current run
+    and records ``duplicated_from``. A legacy source (no ``situation.json``) is ``NotFound``
+    with the migrate hint; an existing target slug is a ``Conflict``. The source never changes.
+    """
+    layout = resolve_layout(layout)
+    store = SituationStore(layout)
+    source = store.get(source_slug)  # NotFound (+ migrate hint) for a legacy or missing source
+    target_slug = slug_from_input(new_title)
+    title = new_title.strip()
+    if brief is not None and not brief.strip():
+        raise InvalidInput("El brief no puede estar vacío.")
+    if situation_exists(new_title, layout):
+        raise Conflict(f"La situación '{target_slug}' ya existe.")
+    now = utc_now_iso()
+    copy = source.model_copy(
+        deep=True,
+        update={
+            "slug": target_slug,
+            "title": title,
+            "created_at": now,
+            "updated_at": now,
+            "current_run_id": None,
+            "migrated_from": None,
+            "duplicated_from": source.slug,
+        },
+    )
+    store.copy_situation(source.slug, target_slug, copy, brief)
+    return copy

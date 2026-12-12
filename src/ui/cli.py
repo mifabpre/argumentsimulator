@@ -35,7 +35,7 @@ from ..services.debates import prepare_rerun
 from ..services.workspace import workspace_status
 from ..storage.debates import DebateStore
 from ..storage.migration import MigrationReport, migrate_legacy
-from ..storage.paths import slug_from_input, validate_slug
+from ..storage.paths import safe_join, slug_from_input, validate_slug
 from ..storage.personas import PersonaStore
 from ..storage.situations import SituationStore
 
@@ -343,6 +343,24 @@ def cmd_situation_remove_agent(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_situation_duplicate(args: argparse.Namespace) -> int:
+    """Copy a situation (no runs, no debates, no LLM). The brief can come from a file under the data root."""
+    ensure_dirs()
+    brief = None
+    if args.brief_file:
+        target = safe_join(data_layout().root, args.brief_file)
+        if not target.is_file():
+            raise NotFound(f"No existe el archivo del brief: {args.brief_file}")
+        try:
+            brief = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise InvalidInput(f"El archivo del brief no es texto UTF-8: {args.brief_file}") from None
+    copy = situation_service.duplicate(args.source, args.title, brief=brief)
+    print(ui.success(f"[situation] '{copy.slug}' creada como copia de '{args.source}' (sin ejecuciones ni debates)."))
+    print(f"[situation] siguiente: 'briefing build --name {copy.slug}'.")
+    return 0
+
+
 # -- cast ---------------------------------------------------------------------------------------
 
 
@@ -626,6 +644,16 @@ def cmd_cast_propose(args: argparse.Namespace) -> int:
         return 1
     print(ui.success(f"[cast] propuesta lista: '{check.persona.slug}' (aún NO guardada)."))
     return _review_loop(dict(check.raw), existing=False)
+
+
+def cmd_cast_duplicate(args: argparse.Namespace) -> int:
+    """Clone a persona under a new name and slug. Saved NOT reviewed; run 'cast review' next."""
+    ensure_dirs()
+    draft = cast_service.duplicate_draft(args.slug, args.name, new_slug=args.new_slug)
+    persona = cast_service.save_duplicate_unreviewed(draft)
+    print(ui.success(f"[cast] '{persona.slug}' creado como copia de '{args.slug}' (sin revisar)."))
+    print(f"[cast] cambia lo que quieras con 'cast review --slug {persona.slug}'.")
+    return 0
 
 
 def cmd_cast_review(args: argparse.Namespace) -> int:
@@ -1182,6 +1210,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_remove.add_argument("--name", required=True)
     p_remove.add_argument("--agent", required=True, help="slug del agente")
     p_remove.set_defaults(func=cmd_situation_remove_agent)
+    p_dup_s = situation_sub.add_parser(
+        "duplicate", help="copiar una situación (brief, textos privados, overrides y relaciones; sin debates)"
+    )
+    p_dup_s.add_argument("--from", required=True, dest="source", help="slug de la situación original")
+    p_dup_s.add_argument("--title", required=True, help="nombre de la copia")
+    p_dup_s.add_argument("--brief-file", default=None, dest="brief_file",
+                         help="archivo (dentro de la carpeta de datos) con un brief nuevo para la copia")
+    p_dup_s.set_defaults(func=cmd_situation_duplicate)
     p_private = situation_sub.add_parser(
         "private", help="editar el conocimiento privado por agente de una situación"
     )
@@ -1227,6 +1263,13 @@ def build_parser() -> argparse.ArgumentParser:
                                   help="guardar un registro corto en interviews/<personaje>/")
     p_cast_interview.add_argument("--model", default=None)
     p_cast_interview.set_defaults(func=cmd_cast_interview)
+    p_cast_dup = cast_sub.add_parser(
+        "duplicate", help="copiar un personaje con otro nombre (queda sin revisar; sin LLM)"
+    )
+    p_cast_dup.add_argument("--slug", required=True, help="slug del personaje original")
+    p_cast_dup.add_argument("--name", required=True, help="nombre del nuevo personaje")
+    p_cast_dup.add_argument("--new-slug", default=None, dest="new_slug", help="slug de la copia (por defecto, del nombre)")
+    p_cast_dup.set_defaults(func=cmd_cast_duplicate)
     p_cast_edit = cast_sub.add_parser("edit", help="reemplazar el JSON de un personaje (validado)")
     p_cast_edit.add_argument("--slug", required=True)
     p_cast_edit.set_defaults(func=cmd_cast_edit)

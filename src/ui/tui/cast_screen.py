@@ -78,15 +78,20 @@ def _edit_one_field(ctx: Context, draft: dict[str, Any], name: str) -> dict[str,
 
 
 def review_persona(
-    ctx: Context, draft: dict[str, Any], existing: bool, situation_slug: str | None = None
+    ctx: Context,
+    draft: dict[str, Any],
+    existing: bool,
+    situation_slug: str | None = None,
+    allow_overwrite: bool = True,
 ) -> bool:
     """Edit a draft field by field. Saves only when every value is valid. True when saved.
 
     ``situation_slug`` only lets the test interview offer the situation context.
+    ``allow_overwrite=False`` (duplicates) turns a slug that appeared meanwhile into a refusal.
     """
-    slug = str(draft.get("slug", ""))
     prompter = ctx.prompter
     while True:
+        slug = str(draft.get("slug", ""))  # the draft may change inside the loop
         check = check_persona(draft)
         ctx.console.print(review_table(draft, check))
         for line in cast_service.describe_issues(check):
@@ -119,6 +124,9 @@ def review_persona(
             try:
                 cast_service.save_reviewed(confirmed, overwrite=existing)
             except Conflict:
+                if not allow_overwrite:
+                    prompter.warn(f"El personaje '{slug}' ya existe: no se sobrescribe. Cancela y elige otro nombre.")
+                    continue
                 if prompter.confirm(f"El personaje '{slug}' ya existe. ¿Sobrescribirlo?"):
                     cast_service.save_reviewed(confirmed, overwrite=True)
                 else:
@@ -210,6 +218,29 @@ def _content(draft: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in draft.items() if k not in ("params_reviewed", "updated_at")}
 
 
+def duplicate_flow(ctx: Context, slug: str | None) -> None:
+    """Clone a saved persona under a new name; the copy is reviewed and saved only by the review flow."""
+    listings, warnings = cast_service.list_personas()
+    for warning in warnings:
+        ctx.prompter.warn(warning)
+    if not listings:
+        ctx.say("No hay personajes en el elenco para duplicar.")
+        return
+    options = [(item.persona.slug, f"{item.persona.slug}: {item.persona.name}") for item in listings]
+    source = ctx.prompter.choose("¿Qué personaje duplicas?", options)
+    new_name = ctx.prompter.ask_line("Nombre del nuevo personaje")
+    draft = cast_service.duplicate_draft(source, new_name)
+    ctx.say(f"El nuevo personaje se llamará '{draft['name']}' (identificador: {draft['slug']}).")
+    ctx.say(
+        f"Copia de '{source}': cambia lo que quieras antes de guardar "
+        "(por ejemplo, baja la persuasibilidad para que sea más terco)."
+    )
+    saved = review_persona(ctx, draft, existing=False, situation_slug=slug, allow_overwrite=False)
+    if saved and slug and ctx.prompter.confirm("¿Añadirlo a la situación?", default=True):
+        situation_service.add_agent(slug, str(draft["slug"]))
+        ctx.say("Añadido a la situación.")
+
+
 def interview_flow(ctx: Context, slug: str) -> None:
     """Interview one agent of the situation (a test: nothing is saved unless the user asks)."""
     from .interview_screen import interview_screen
@@ -255,6 +286,7 @@ def cast_screen(ctx: Context, slug: str) -> None:
                     ("revisar", "v) Revisar parámetros pendientes"),
                     ("elegir", "s) Elegir personajes existentes para esta situación"),
                     ("entrevistar", "i) Entrevistar a un personaje (prueba, no se guarda)"),
+                    ("duplicar", "d) Duplicar un personaje (copia con otro nombre)"),
                 ],
             )
         except Cancelled:
@@ -266,6 +298,7 @@ def cast_screen(ctx: Context, slug: str) -> None:
             "revisar": lambda: edit_flow(ctx, slug, only_unreviewed=True),
             "elegir": lambda: pick_flow(ctx, slug),
             "entrevistar": lambda: interview_flow(ctx, slug),
+            "duplicar": lambda: duplicate_flow(ctx, slug),
         }
         try:
             guarded(ctx, flows[choice])

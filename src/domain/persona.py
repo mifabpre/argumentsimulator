@@ -32,7 +32,7 @@ PARAM_LABELS_ES: dict[str, str] = {
 }
 
 # Keys that do not describe the character and so never make a snapshot "stale".
-_HASH_IGNORED = frozenset({"params_reviewed", "updated_at", "migrated_from"})
+_HASH_IGNORED = frozenset({"params_reviewed", "updated_at", "migrated_from", "cloned_from"})
 
 
 class ArgumentStyle(StrEnum):
@@ -90,6 +90,7 @@ class Persona(BaseModel):
     argument_style: ArgumentStyle = ArgumentStyle.LOGICAL
     params_reviewed: bool = False
     updated_at: str = ""
+    cloned_from: str = ""
 
     @field_validator(
         "slug", "name", "archetype", "description", "speaking_style", "background", mode="before"
