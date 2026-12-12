@@ -26,6 +26,7 @@ from ..logging_setup import configure_logging
 from ..services import briefing as briefing_service
 from ..services import cast as cast_service
 from ..services import debates as debate_service
+from ..services import interview as interview_service
 from ..services import overrides as override_service
 from ..services import situations as situation_service
 from ..services.debates import prepare_rerun
@@ -633,6 +634,52 @@ def cmd_cast_review(args: argparse.Namespace) -> int:
     return _review_loop(draft, existing=True)
 
 
+def _read_interview_questions() -> list[str]:
+    """Up to three questions, one per line; an empty line ends the list."""
+    questions: list[str] = []
+    for number in range(1, interview_service.MAX_QUESTIONS + 1):
+        question = _read_line(f"Pregunta {number} de {interview_service.MAX_QUESTIONS} (línea vacía = terminar):")
+        if not question:
+            break
+        questions.append(question)
+    return questions
+
+
+def cmd_cast_interview(args: argparse.Namespace) -> int:
+    """Ask 1-3 test questions to a saved persona. Not a debate: nothing is saved without --save-log."""
+    slug = validate_slug(args.slug)
+    draft = dict(PersonaStore(data_layout()).load(slug).raw)
+    context = None
+    if args.situation:
+        context = interview_service.build_context(validate_slug(args.situation), slug)
+    questions = list(args.question or [])
+    if not questions:
+        questions = _read_interview_questions()
+    print(ui.dim("Entrevista de prueba: no cuenta como debate y no se guarda salvo que lo pidas."))
+    with _runtime_scope(args.model) as runtime:
+        answers = interview_service.run_interview(
+            draft, questions, runtime, context, interview_service.limits_for(context), _print_progress
+        )
+    persona = interview_service.check_draft(draft).persona
+    for number, answer in enumerate(answers, start=1):
+        print(ui.bold(f"Pregunta {number}: {answer.question}"))
+        if answer.status == "failed":
+            print(ui.warn(f"  Sin respuesta: {answer.error}"))
+            continue
+        print(f"  {answer.answer}")
+        print(ui.dim(f"  Longitud: {answer.length} / {answer.max_chars} caracteres"))
+        if answer.red_line is not None:
+            detail = f"línea roja {answer.red_line.index}: {answer.red_line.text}" if answer.red_line.index else "línea roja (número no válido)"
+            print(ui.yellow(f"  ⚑ {detail}"))
+    print(ui.bold(f"Personaje '{persona.slug}' (borrador): ") + _persona_line(persona))
+    for number, line in enumerate(persona.red_lines, start=1):
+        print(f"  línea roja {number}: {line}")
+    if args.save_log:
+        path = interview_service.save_log(draft, answers, context, model=args.model)
+        print(ui.success(f"Registro guardado en {path}"))
+    return 0 if any(answer.status == "ok" for answer in answers) else 1
+
+
 # -- overrides -------------------------------------------------------------------------------------
 
 
@@ -1095,6 +1142,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_cast_create.set_defaults(func=cmd_cast_create)
     p_cast_list = cast_sub.add_parser("list", help="listar personajes y su estado de revisión")
     p_cast_list.set_defaults(func=cmd_cast_list)
+    p_cast_interview = cast_sub.add_parser(
+        "interview", help="entrevista de prueba a un personaje (1-3 preguntas; no es un debate)"
+    )
+    p_cast_interview.add_argument("--slug", required=True)
+    p_cast_interview.add_argument("--situation", default=None,
+                                  help="darle el contexto de esta situación (brief, su texto privado y su briefing)")
+    p_cast_interview.add_argument("--question", action="append", default=None, metavar="TEXTO",
+                                  help="una pregunta (de 1 a 3 veces); sin ella se piden por teclado")
+    p_cast_interview.add_argument("--save-log", action="store_true", dest="save_log",
+                                  help="guardar un registro corto en interviews/<personaje>/")
+    p_cast_interview.add_argument("--model", default=None)
+    p_cast_interview.set_defaults(func=cmd_cast_interview)
     p_cast_edit = cast_sub.add_parser("edit", help="reemplazar el JSON de un personaje (validado)")
     p_cast_edit.add_argument("--slug", required=True)
     p_cast_edit.set_defaults(func=cmd_cast_edit)

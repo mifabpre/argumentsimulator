@@ -199,6 +199,14 @@ class DemoScript:
 
         from . import prompts
 
+        if prompt.startswith(prompts.INTERVIEW_HEADER):
+            return "listo"
+        if prompt.startswith(prompts.INTERVIEW_QUESTION_HEADER):
+            return json.dumps(
+                {"answer": f"Respuesta de entrevista de demostración de {label}.", "red_line": None},
+                ensure_ascii=False,
+            )
+
         pre_debate = self._pre_debate(prompt)
         if pre_debate is not None:
             return pre_debate

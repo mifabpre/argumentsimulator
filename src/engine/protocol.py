@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..domain.debate import RedLineFlag
+from ..domain.persona import Persona
 from ..domain.stance import parse_confidence, try_normalize_stance
 from ..llm.parsing import extract_json_object
 
@@ -42,6 +44,34 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def parse_red_line_claim(raw_line: Any) -> RedLineClaim | None:
+    """The self-reported ``red_line`` field of a reply (``None`` when the agent reported nothing)."""
+    if raw_line is None or raw_line is False:
+        return None
+    if isinstance(raw_line, dict):
+        index = raw_line.get("index")
+        valid = isinstance(index, int) and not isinstance(index, bool) and index >= 1
+        return RedLineClaim(int(index) if valid else 0, _text(raw_line.get("explanation")))
+    return RedLineClaim(0, _text(raw_line) if isinstance(raw_line, str) else "")
+
+
+def red_line_flag(persona: Persona, raw: RedLineClaim | None) -> tuple[RedLineFlag | None, str | None]:
+    """Turn a self-reported claim into a flag. Returns ``(flag, warning)``.
+
+    No claim gives ``(None, None)``. A valid 1-based index gives the persona's red-line text.
+    An invalid index gives a flag with index 0 and a warning message.
+    """
+    if raw is None:
+        return None, None
+    lines = persona.red_lines
+    if 1 <= raw.index <= len(lines):
+        return RedLineFlag(index=raw.index, text=lines[raw.index - 1], explanation=raw.explanation), None
+    return (
+        RedLineFlag(index=0, text="", explanation=raw.explanation),
+        f"línea roja con número no válido: {raw.index}",
+    )
+
+
 def parse_turn(text: str) -> TurnPayload | None:
     """A valid turn payload, or ``None`` (no JSON object, or no argument)."""
     payload = extract_json_object(text)
@@ -66,15 +96,7 @@ def parse_turn(text: str) -> TurnPayload | None:
         wants_to_end = False
         warnings.append(f"wants_to_end debe ser true o false (recibido: {wants!r}); se trata como false")
 
-    claim: RedLineClaim | None = None
-    raw_line = payload.get("red_line")
-    if raw_line is not None and raw_line is not False:
-        if isinstance(raw_line, dict):
-            index = raw_line.get("index")
-            valid = isinstance(index, int) and not isinstance(index, bool) and index >= 1
-            claim = RedLineClaim(int(index) if valid else 0, _text(raw_line.get("explanation")))
-        else:
-            claim = RedLineClaim(0, _text(raw_line) if isinstance(raw_line, str) else "")
+    claim = parse_red_line_claim(payload.get("red_line"))
 
     return TurnPayload(
         argument=argument,
@@ -93,6 +115,23 @@ def parse_answer(text: str) -> str | None:
         return None
     answer = _text(payload.get("answer"))
     return answer or None
+
+
+@dataclass
+class InterviewPayload:
+    answer: str
+    red_line: RedLineClaim | None = None
+
+
+def parse_interview_answer(text: str) -> InterviewPayload | None:
+    """A valid interview reply needs a non-empty ``answer``; ``red_line`` is optional."""
+    payload = extract_json_object(text)
+    if payload is None:
+        return None
+    answer = _text(payload.get("answer"))
+    if not answer:
+        return None
+    return InterviewPayload(answer=answer, red_line=parse_red_line_claim(payload.get("red_line")))
 
 
 def parse_vote(text: str) -> VotePayload | None:

@@ -45,7 +45,7 @@ from .enforcement import (
     max_confidence_delta,
 )
 from .pairing import PairHistory, PairingAgent, form_pairs
-from .protocol import TurnPayload, parse_answer, parse_turn, parse_vote
+from .protocol import TurnPayload, parse_answer, parse_turn, parse_vote, red_line_flag
 from .voting import tally
 
 logger = logging.getLogger(__name__)
@@ -688,18 +688,10 @@ class DebateEngine:
         return turn
 
     def _red_line_flags(self, agent: str, payload: TurnPayload) -> list[RedLineFlag]:
-        claim = payload.red_line
-        if claim is None:
-            return []
-        lines = self.persona(agent).red_lines
-        if 1 <= claim.index <= len(lines):
-            return [RedLineFlag(index=claim.index, text=lines[claim.index - 1], explanation=claim.explanation)]
-        self._emit(
-            EventType.PROTOCOL_WARNING,
-            agent=agent,
-            message=f"línea roja con número no válido: {claim.index}",
-        )
-        return [RedLineFlag(index=0, text="", explanation=claim.explanation)]
+        flag, warning = red_line_flag(self.persona(agent), payload.red_line)
+        if warning is not None:
+            self._emit(EventType.PROTOCOL_WARNING, agent=agent, message=warning)
+        return [flag] if flag is not None else []
 
     # ------------------------------------------------------------------ plenary
 

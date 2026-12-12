@@ -56,8 +56,34 @@ def review_table(draft: dict[str, Any], check: Any) -> Table:
     return table
 
 
-def review_persona(ctx: Context, draft: dict[str, Any], existing: bool) -> bool:
-    """Edit a draft field by field. Saves only when every value is valid. True when saved."""
+def _edit_one_field(ctx: Context, draft: dict[str, Any], name: str) -> dict[str, Any]:
+    """Ask for a new value of one field. Returns the (possibly changed) draft; never saves."""
+    slug = str(draft.get("slug", ""))
+    prompter = ctx.prompter
+    try:
+        check = check_persona(draft)
+        current = _display(draft.get(name, check.persona.model_dump(mode="json").get(name)))
+        if name in LONG_TEXT_FIELDS:
+            new_value = prompter.ask_multiline(f"{FIELD_LABELS[name]} de '{slug}'", initial=current)
+            if new_value is None:
+                return draft
+        else:
+            new_value = prompter.ask_line(f"Nuevo valor para {name} ({FIELD_LABELS[name]})", default=current)
+        return cast_service.edit_field(draft, name, new_value)
+    except Cancelled:
+        return draft
+    except InvalidInput as exc:
+        prompter.warn(exc.message_es)
+        return draft
+
+
+def review_persona(
+    ctx: Context, draft: dict[str, Any], existing: bool, situation_slug: str | None = None
+) -> bool:
+    """Edit a draft field by field. Saves only when every value is valid. True when saved.
+
+    ``situation_slug`` only lets the test interview offer the situation context.
+    """
     slug = str(draft.get("slug", ""))
     prompter = ctx.prompter
     while True:
@@ -67,8 +93,8 @@ def review_persona(ctx: Context, draft: dict[str, Any], existing: bool) -> bool:
             prompter.warn(f"! {line}")
         try:
             answer = prompter.ask_line(
-                "Campo a editar (su nombre), 'ok' para guardar, 'q' para cancelar",
-                completions=[*REVIEW_FIELDS, "ok", "q"],
+                "Campo a editar (su nombre), 'entrevista' para probarlo, 'ok' para guardar, 'q' para cancelar",
+                completions=[*REVIEW_FIELDS, "entrevista", "ok", "q"],
             ).lower()
         except Cancelled:
             ctx.say("Revisión cancelada: no se guardó nada.")
@@ -76,6 +102,14 @@ def review_persona(ctx: Context, draft: dict[str, Any], existing: bool) -> bool:
         if answer == "q":
             ctx.say("Revisión cancelada: no se guardó nada.")
             return False
+        if answer == "entrevista":
+            from .interview_screen import interview_screen
+
+            try:
+                draft = interview_screen(ctx, draft, situation_slug)
+            except AppError as exc:
+                ctx.error(exc)
+            continue
         if answer == "ok":
             confirmed = dict(draft)
             for name in check.defaulted_fields:  # the user saw these defaults and confirmed them
@@ -97,19 +131,7 @@ def review_persona(ctx: Context, draft: dict[str, Any], existing: bool) -> bool:
         if answer not in REVIEW_FIELDS:
             prompter.warn(f"Campo desconocido: '{answer}'.")
             continue
-        try:
-            current = _display(draft.get(answer, check.persona.model_dump(mode="json").get(answer)))
-            if answer in LONG_TEXT_FIELDS:
-                new_value = prompter.ask_multiline(f"{FIELD_LABELS[answer]} de '{slug}'", initial=current)
-                if new_value is None:
-                    continue
-            else:
-                new_value = prompter.ask_line(f"Nuevo valor para {answer} ({FIELD_LABELS[answer]})", default=current)
-            draft = cast_service.edit_field(draft, answer, new_value)
-        except Cancelled:
-            continue
-        except InvalidInput as exc:
-            prompter.warn(exc.message_es)
+        draft = _edit_one_field(ctx, draft, answer)
 
 
 def _status_rows(ctx: Context, slug: str) -> list[tuple[str, str]]:
@@ -180,7 +202,35 @@ def edit_flow(ctx: Context, slug: str | None, only_unreviewed: bool = False) -> 
     ]
     chosen = ctx.prompter.choose("¿Qué personaje?", options)
     check = PersonaStore(resolve_layout()).load(validate_slug(chosen))
-    review_persona(ctx, dict(check.raw), existing=True)
+    review_persona(ctx, dict(check.raw), existing=True, situation_slug=slug)
+
+
+def _content(draft: dict[str, Any]) -> dict[str, Any]:
+    """A draft without review bookkeeping, to tell a real change from a re-submitted value."""
+    return {k: v for k, v in draft.items() if k not in ("params_reviewed", "updated_at")}
+
+
+def interview_flow(ctx: Context, slug: str) -> None:
+    """Interview one agent of the situation (a test: nothing is saved unless the user asks)."""
+    from .interview_screen import interview_screen
+
+    store = PersonaStore(resolve_layout())
+    options: list[tuple[str, str]] = []
+    for agent in situation_service.get(slug).agents:
+        try:
+            options.append((agent, f"{agent}: {store.load(agent).persona.name}"))
+        except (NotFound, InvalidInput):
+            continue
+    if not options:
+        ctx.say("La situación no tiene personajes que entrevistar.")
+        return
+    chosen = ctx.prompter.choose("¿A quién entrevistas?", options)
+    original = dict(store.load(chosen).raw)
+    edited = interview_screen(ctx, original, situation_slug=slug)
+    if _content(edited) != _content(original) and ctx.prompter.confirm(
+        "Has cambiado el personaje. ¿Revisarlo y guardarlo ahora?", default=True
+    ):
+        review_persona(ctx, edited, existing=True, situation_slug=slug)
 
 
 def pick_flow(ctx: Context, slug: str) -> None:
@@ -204,6 +254,7 @@ def cast_screen(ctx: Context, slug: str) -> None:
                     ("editar", "e) Editar campo a campo"),
                     ("revisar", "v) Revisar parámetros pendientes"),
                     ("elegir", "s) Elegir personajes existentes para esta situación"),
+                    ("entrevistar", "i) Entrevistar a un personaje (prueba, no se guarda)"),
                 ],
             )
         except Cancelled:
@@ -214,6 +265,7 @@ def cast_screen(ctx: Context, slug: str) -> None:
             "editar": lambda: edit_flow(ctx, slug),
             "revisar": lambda: edit_flow(ctx, slug, only_unreviewed=True),
             "elegir": lambda: pick_flow(ctx, slug),
+            "entrevistar": lambda: interview_flow(ctx, slug),
         }
         try:
             guarded(ctx, flows[choice])

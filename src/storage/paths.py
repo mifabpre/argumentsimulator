@@ -98,6 +98,15 @@ class DataLayout:
     def logs_dir(self) -> Path:
         return safe_join(self.root, "logs")
 
+    @property
+    def interviews_dir(self) -> Path:
+        return safe_join(self.root, "interviews")
+
+    def interview_file(self, persona: str, interview_id: str) -> Path:
+        return safe_join(
+            self.interviews_dir, validate_slug(persona), f"{validate_debate_id(interview_id)}.json"
+        )
+
     def situation_dir(self, slug: str) -> Path:
         return safe_join(self.situations_dir, validate_slug(slug))
 
