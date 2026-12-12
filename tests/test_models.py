@@ -1,10 +1,9 @@
 """Characterization tests for the model layer.
 
 Model output is untrusted, so every model normalizes leniently instead of
-rejecting the payload. These tests pin that behaviour as it is today; when a
-later plan step intentionally changes one of these pins, that step updates the
-test in the same commit (see the ``xfail`` marker for the known-broken case and
-the step that fixes it).
+rejecting the payload. These tests pin that behaviour for the stance/vote models.
+Persona parameters are the exception: they are reported, never clamped silently
+(see ``test_domain_persona.py``).
 """
 
 from __future__ import annotations
@@ -12,17 +11,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from src.models import (
-    AgentBriefing,
-    DebateRecord,
-    Persona,
-    Stance,
-    Turn,
-    Vote,
-    coerce_confidence,
-    display_stance,
-    normalize_stance,
-)
+from src.domain.legacy import LegacyAgentBriefing as AgentBriefing
+from src.domain.legacy import LegacyDebateRecord as DebateRecord
+from src.domain.legacy import LegacyStance as Stance
+from src.domain.legacy import LegacyTurn as Turn
+from src.domain.legacy import LegacyVote as Vote
+from src.domain.persona import Persona
+from src.domain.stance import coerce_confidence, display_stance, normalize_stance
 
 # --- normalize_stance -------------------------------------------------------
 
@@ -254,38 +249,21 @@ def test_persona_cleans_text_and_splits_list_fields(persona_payload) -> None:
     assert persona.background == ""
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (99, 10),
-        (-3, 0),
-        (7.6, 8),
-        ("7", 7),
-        ("high", 5),
-        (True, 5),
-        (None, 5),
-    ],
-)
-def test_persona_coerces_persuasibility_today(
-    persona_payload, raw: object, expected: int
+def test_the_model_rejects_an_out_of_range_persuasibility_instead_of_clamping(
+    persona_payload,
 ) -> None:
-    """Pin today's coercion of ``persuasibility`` before T11 changes it."""
-    persona = Persona.model_validate(persona_payload(persuasibility=raw))
+    """The silent clamp is gone: bad values are reported by ``check_persona`` (see
+    ``test_domain_persona.py``) and rejected loudly by the bare model."""
+    with pytest.raises(ValidationError):
+        Persona.model_validate(persona_payload(persuasibility=99))
 
-    assert persona.persuasibility == expected
 
+def test_out_of_range_persuasibility_is_reported(persona_payload) -> None:
+    from src.domain.persona import check_persona
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known-broken until T11 (RQ-12): an out-of-range or invalid persona parameter "
-        "must produce a visible warning instead of a silent substitution"
-    ),
-)
-def test_out_of_range_persuasibility_is_reported(
-    persona_payload, capsys: pytest.CaptureFixture[str]
-) -> None:
-    Persona.model_validate(persona_payload(persuasibility=99))
+    check = check_persona(persona_payload(persuasibility=99))
 
-    captured = capsys.readouterr()
-    assert "persuasibility" in captured.out + captured.err
+    assert [issue.field for issue in check.issues] == ["persuasibility"]
+    assert "persuasibilidad" in check.issues[0].message_es
+    assert check.issues[0].raw_value == 99 and check.issues[0].applied_value == 10
+    assert check.persona.persuasibility == 10 and not check.persona.params_reviewed

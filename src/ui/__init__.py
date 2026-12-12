@@ -138,8 +138,8 @@ def dim(text: object) -> str:
 
 
 def error(text: object) -> str:
-    """Format an error line: red '[error] ...'."""
-    return f"{c('[error]', 'bold', 'red')} {text}"
+    """Format an error line: red 'Error: ...'."""
+    return f"{c('Error:', 'bold', 'red')} {text}"
 
 
 def warn(text: object) -> str:
