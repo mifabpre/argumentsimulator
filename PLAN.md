@@ -12,14 +12,19 @@ Language rule: all user-facing text (prompts to the LLM, menus, messages, labels
 
 ### 0.0 Implementation status
 
-- Phases 1-4 are done on branch `feat/debate-redesign` (commit `a5d5e11`). The suite collects 658 tests, and all of them pass.
-- Colors work (on top of Phase 4, not committed yet): per-agent theme styles `agent.0`-`agent.5` (`ui/console.agent_styles`, by cast order), a `moderator` style, highlighted menu keys (`console.menu_text`, `Context.menu`), and the breadcrumb `Paso N/5 · <paso>` (`render.breadcrumb_text`, `Context.breadcrumb`).
-- Phases 5-9 (section 4) are planned future work. No code for them exists.
+- Phases 1-9 are done on the branch `feat/debate-redesign`. HEAD is `4e81e70`. The suite has 817 passed tests and 1 skipped test.
+- Phases 1-4: commit `a5d5e11`. The colors work is commit `8f6a8ba`: per-agent theme styles `agent.0`-`agent.5` (`ui/console.agent_styles`, by cast order), a `moderator` style, highlighted menu keys (`console.menu_text`, `Context.menu`), and the breadcrumb `Paso N/5 · <paso>` (`render.breadcrumb_text`, `Context.breadcrumb`).
+- Phase 5, persona test interview: commit `15deb53`.
+- Phase 6, relationships between personas per situation: commit `c52ace7`.
+- Phase 7, duplicate persona and duplicate situation: commit `885e4e5`.
+- Phase 8, compare two debates of a situation: commit `a40241d`.
+- Phase 9, situation templates: commit `5849142`.
+- Commit `4e81e70` adds the usability audit (research.md section 11) and the owner decisions (research.md 11.4). Phases 10-15 (section 4) implement them. They are planned future work. No code for them exists.
 - The code differs from section 2.1 in these points, and Phases 5-9 use the real names:
   - The override models are in `src/domain/overrides.py`. `src/domain/situation.py` re-exports them.
   - `src/services/_common.py` holds `resolve_layout` and `notify` (the progress callback helper).
   - `src/ui/tui/` also has `context.py` (`Context`, `guarded`), `situation_screen.py`, `result_screen.py` and `tools.py`.
-  - The CLI creates a situation with `situation init`, not `situation new`. The UI label of step 2 is "Elenco".
+  - The CLI creates a situation with `situation init`, not `situation new`. The UI label of step 2 is "Elenco". Phase 12 changes only the screen labels (section 4).
 - Overrides are not part of a run. `services.debates.prepare_debate` copies the CURRENT `overrides.json` into the record. An override edit after a run does not mark any step stale. Only a persona change (`Run.persona_hashes`) does. Phase 6 uses the persona-hash mechanism for relations, not the override mechanism.
 
 Sections 0.1-0.3 below record the baseline before Phase 1. They are history, not the current state.
@@ -104,6 +109,8 @@ R-ARCH-2 argparse kept for scripting; the hub is a thin front end over service f
 R-HYG-1 Security fixes, bug fixes, logging, pyproject, tests with a fake LLM runtime, no network in tests.
 
 Phases 5-9 add the requirements R-INT (interview), R-REL (relations), R-DUP (duplicate), R-CMP (compare) and R-TPL (templates). Each of these phases in section 4 lists its requirements. They have the same binding force as the requirements above.
+
+Phases 10-15 add the requirements R-INS (install and launch), R-MOD (model setup and start check), R-TXT (plain-language text), R-GUI (guided workspace), R-SCL (personality word scales) and R-KEY (debate key bar). They come from research.md section 11. Each of these phases in section 4 lists its requirements. They have the same binding force as the requirements above.
 
 ---
 
@@ -1031,6 +1038,635 @@ Test checklist (fake runtime only, no network):
 
 Exit criteria: the section 4 phase rules pass. Each template creates a situation that reaches Debate with the demo runtime.
 
+### Phases 10-15: order and dependencies
+
+Phases 10-15 implement the usability audit in research.md section 11. They are planned future work. They follow the rules at the start of section 4: one phase at a time, and each phase ends green and runnable.
+
+Binding inputs:
+- The Principle at the start of research.md section 11: a fix never removes a feature. Each capability stays reachable through progressive disclosure ("Más opciones", "Opciones avanzadas" or a clearly named step). English command words stay as aliases.
+- Each DECIDED item of research.md 11.4. When a finding in 11.1 and a decision in 11.4 do not agree, the decision wins. Each phase lists these differences in its "Closes" part.
+- The plain terms of research.md 11.2, with the 11.4 changes: "situación" shows as "Tema de debate" (not "conversación"), and the step "Briefing" shows as "Preparación".
+
+Order and dependencies:
+- Phase 10 adds the settings location `<data_root>/settings.json`, the model `UserSettings` and the read order in `load_config`. Phase 11 stores the model setup at that location. Phase 11 also adds the setup assistant to the start path in `src/launch.py` (Phase 10), and uses `platform_support.open_folder_command` (Phase 10).
+- Phase 11 adds `AppError.code`, `AppError.details` and `src/ui/friendly.py` for the model errors. Phase 12 extends the same layer to all errors.
+- Phase 12 adds the text layer `src/ui/texts.py`, the numbered `Prompter.choose`, the new `Prompter.confirm` and the error translation. Phases 13, 14 and 15 use these strings and helpers. Phase 12 must therefore come before Phases 13-15.
+- Phase 13 sets the Back and Ctrl+C rules for all screens. Phase 15 adds the key hints to the Ctrl+C text of the live debate. Phase 15 must therefore come after Phase 13.
+- Phase 14 needs only Phase 12. Phases 14 and 15 can change places.
+- Phase 11 puts `Context.require_model` at the start of each model flow. Phase 13 moves these flows into new menus. The Phase 11 test for `require_model` must still pass after Phase 13.
+
+### Phase 10: Cross-platform install and launch
+
+Goal: the person who installs the app does one documented setup on Windows, macOS or Linux. After that, the end user starts the app with a double-click. Python does not have to be on the computer first. All launch logic is in one Python module. The three launchers are thin.
+
+Binding requirements:
+R-INS-1 `uv` installs the correct Python, builds the environment and starts the app in the same way on Windows, macOS and Linux (research.md 11.4).
+R-INS-2 All launch logic is in `src/launch.py`. A launcher only goes to its own folder, finds `uv`, calls `uv run` one time, and shows a plain Spanish message when `uv` is missing or fails.
+R-INS-3 There are three launchers: `Simulador.bat` (Windows), `Simulador.command` (macOS, opens on double-click) and `simulador.sh` (Linux).
+R-INS-4 The lock file `uv.lock` pins each dependency. A launcher never resolves the dependencies again on the user's computer (`uv run --frozen`). `pyproject.toml` keeps its version ranges, and `opencode-py>=0.8.0,<0.9` stays.
+R-INS-5 The developer workflow stays: `.venv`, `pip install -e ".[dev]"` and `.venv\Scripts\python.exe -m pytest -q` work as today. The launchers use a different environment folder and never change `.venv`.
+R-INS-6 A crash never closes the window without a message. The message is plain Spanish. The technical text goes to the log.
+R-INS-7 On macOS and Linux without `ARGSIM_EDITOR`, `VISUAL` or `EDITOR`, the multiline input opens the graphical text editor of the system. The `.fin` block is only the last fallback.
+R-INS-8 No user-facing message names a path or a command of only one system.
+R-INS-9 `LEEME.txt` gives plain Spanish instructions to the person who installs and to the end user. `README.md` stays for developers.
+
+Files and layout:
+- New launchers at the repository root: `Simulador.bat`, `Simulador.command`, `simulador.sh`.
+- New `src/launch.py`: `main(argv: list[str] | None = None) -> int`.
+- New `src/platform_support.py`. Each function is pure and gets `system`, `env` and `which` as arguments, so the tests run all three systems on Windows:
+  - `system_name() -> Literal["windows", "macos", "linux", "other"]`.
+  - `EditorCommand`: `argv: list[str]`, `waits: bool`, `label_es: str` (for example "el Bloc de notas", "TextEdit", "el editor de textos").
+  - `default_editor(system, env, which) -> EditorCommand | None`.
+  - `open_folder_command(system, path, which) -> list[str] | None`.
+- New `.python-version` with `3.13` (the version of the current `.venv`).
+- New `uv.lock`, made with `uv lock` at development time. This is one network operation by the developer, never in a test.
+- New `.gitattributes`: `*.bat text eol=crlf`, `*.sh text eol=lf`, `*.command text eol=lf`.
+- New `LEEME.txt`.
+- `.gitignore`: add `.venv-simulador/` and `/settings.json`.
+- `pyproject.toml`: add `[project.scripts]` with `simulador = "src.launch:main"`. The dependencies and the `dev` extra do not change.
+- `requirements.txt` stays `-e .`.
+
+Launcher content. Each launcher does these steps and nothing more:
+1. Go to the folder of the launcher (`cd /d "%~dp0"` or `cd "$(dirname "$0")"`).
+2. Windows only: `chcp 65001 >nul`, so the console shows UTF-8 text.
+3. Find `uv` on `PATH`. If it is not there, look in the default install folder of `uv` (`%USERPROFILE%\.local\bin\uv.exe`, `$HOME/.local/bin/uv`, `$HOME/.cargo/bin/uv`).
+4. If `uv` is missing: show "Falta una herramienta del programa (uv). Pide ayuda a quien te lo instaló." and wait for a key.
+5. Set `UV_PROJECT_ENVIRONMENT=.venv-simulador` and run `uv run --frozen simulador`. The macOS and Linux launchers pass `"$@"`. The Windows launcher passes `%*`.
+6. If the exit code is not 0: show "El programa no pudo arrancar. Pide ayuda a quien te lo instaló." and wait for a key.
+
+`src/launch.py` behavior:
+- `main` calls `src.ui.cli.main(argv)`.
+- An unexpected exception: `main` writes the traceback to the log (`<data_root>/logs/argsim.log`). If the logging setup did not run, it writes `<data_root>/logs/crash-<UTC stamp>.txt`. Then it shows "Algo salió mal y el programa se cerró. Lo que ya estaba guardado se conserva. Pide ayuda a quien te lo instaló." With a TTY, it waits for "Pulsa Enter para cerrar esta ventana".
+- With no arguments (the launcher case), `main` returns 0 after a normal exit, after Ctrl+C (code 130) and after a crash that it showed. Thus a non-zero code means that `uv` or Python did not start, and the launcher shows its own message (decision A41). With arguments, `main` returns the CLI exit code.
+- Phase 11 adds the setup assistant to this path.
+
+Settings location (used by Phase 11):
+- `config.settings_path(data_root) -> Path` gives `<data_root>/settings.json`.
+- `UserSettings` (pydantic, `extra="allow"`): `schema_version=1`, `model: str | None = None`, `editor: str | None = None`.
+- `load_config` order: CLI flag > environment variable > `settings.json` > default. It reads the file at call time. A missing file gives the defaults. A damaged file gives the defaults and a log warning. It never raises.
+- The file never holds a key, a token or a password (decision A36).
+
+Editor portability fix (research.md 11.4, point 1):
+- `config.load_config`: the default editor on Windows stays `notepad.exe`. On other systems the default is `None`, and the UI asks `platform_support.default_editor`.
+- `platform_support.default_editor`:
+  - Windows: `notepad.exe`, `waits=True`.
+  - macOS, when `which("open")` finds it: `open -e <file>` (TextEdit), `waits=False`.
+  - Linux, when `DISPLAY` or `WAYLAND_DISPLAY` is set and `which("xdg-open")` finds it: `xdg-open <file>`, `waits=False`.
+  - All other cases: `None`, which gives the `.fin` block.
+- `ui/input.resolve_editor()` returns `EditorCommand | None`. A configured editor string becomes `EditorCommand(argv=shlex.split(...), waits=True)`. The value `none` still gives the `.fin` block.
+- `ui/input.run_editor` takes an `EditorCommand`. The special cases for Notepad and for a `.py` script stay.
+- `Prompter.ask_multiline`: the temp file gets the suffix `.txt` (today `.md`), so `xdg-open` opens a text editor and not a Markdown viewer. With `waits=False`, the prompter shows "Se abrió <label_es>. Escribe tu texto, guárdalo y vuelve a esta ventana." and then reads "Cuando hayas guardado, pulsa Enter aquí". The warning for a fast return applies only to `waits=True` (decision A42).
+
+Error message portability fix (research.md 11.4, point 2):
+- `llm/opencode_adapter.py`: the SDK import message becomes "Falta un componente del programa (opencode-py). Vuelve a hacer la instalación (mira LEEME.txt) o pide ayuda a quien te lo instaló." It names no path, no `pip` and no system.
+
+`LEEME.txt` (plain Spanish, plain text, opens with a double-click on each system):
+- Part "Para quien instala":
+  - Install `uv` with the official command for the system. Install the program `opencode`. The file gives the link to the official install page of each tool. The developer checks the current official commands when he writes the file.
+  - Windows: double-click `Simulador.bat`. The first start needs internet, because it downloads Python and the libraries. Do not close the window.
+  - macOS: double-click `Simulador.command`. If macOS says that the file comes from an unidentified developer (Gatekeeper), right-click the file, select "Abrir" and confirm one time. A folder from a browser download has the quarantine mark. The command `xattr -dr com.apple.quarantine <carpeta>` removes it. A `git clone` does not add the mark. If a double-click opens a text editor, run `chmod +x Simulador.command` one time.
+  - Linux: run `simulador.sh`, or allow "Ejecutar" in the file manager. If the file is not executable, run `chmod +x simulador.sh` one time.
+  - Then complete the setup assistant of the AI (Phase 11).
+  - Optional: make a desktop shortcut to the launcher by hand (decision A40).
+- Part "Para quien usa el programa": five steps in plain words: abrir, crear un tema de debate, elegir personajes, preparar y debatir, ver el resultado.
+
+Executable bit and Gatekeeper:
+- Git on Windows does not take the executable bit from the file system. Run `git update-index --chmod=+x Simulador.command simulador.sh` one time, and check it with `git ls-files -s`.
+- A `.command` file opens in Terminal on a double-click only when it has the executable bit.
+- Gatekeeper checks a `.command` file with the quarantine mark. The app cannot remove this check. `LEEME.txt` tells the installer person what to do.
+
+Venv workflow (decision A37): the developer `.venv` stays as it is. The launchers use `.venv-simulador` through `UV_PROJECT_ENVIRONMENT`. Thus `uv` never adds or removes packages in `.venv`.
+
+Dependencies (decision A38): `pyproject.toml` keeps the ranges. `uv.lock` pins the exact versions. `.python-version` selects Python 3.13. `uv` downloads that Python when the computer does not have it.
+
+TUI changes: the multiline input on macOS and Linux (above). No other screen changes in this phase.
+
+CLI: no subcommand changes. The new script name `simulador` runs the same CLI as `python -m src`.
+
+Test checklist (fake runtime only, no network). No test runs `uv`, a launcher or a real editor:
+- [ ] `platform_support.default_editor`, table-driven: Windows gives Notepad with `waits=True`. macOS with `open` gives `open -e` with `waits=False`. Linux with `DISPLAY` and `xdg-open` gives `xdg-open` with `waits=False`. Linux without `DISPLAY` and `WAYLAND_DISPLAY` gives `None`. Linux without `xdg-open` gives `None`. "other" gives `None`.
+- [ ] `open_folder_command`, table-driven: Windows `explorer <path>`, macOS `open <path>`, Linux `xdg-open <path>`, and `None` when the program is missing.
+- [ ] Editor order: `ARGSIM_EDITOR` > `settings.json` `editor` > `VISUAL` > `EDITOR` > system default. `ARGSIM_EDITOR=none` gives the `.fin` block.
+- [ ] `ask_multiline` with a fake `EditorCommand(waits=False)` that writes the file: the prompter asks for Enter one time and returns the text. The temp file name ends with `.txt`. The temp file is removed.
+- [ ] `ask_multiline` with `waits=True` keeps the Phase 4 behavior (the Phase 4 editor tests pass).
+- [ ] `settings.json`: a missing file gives the defaults. A damaged file gives the defaults and a log warning. An unknown field survives load and save. A CLI flag and an environment variable win over the file.
+- [ ] `launch.main([])` with a patched `cli.main` that raises `RuntimeError`: it shows the plain message and writes the traceback to the log. It reads one scripted Enter and returns 0. Without a TTY it does not wait.
+- [ ] `launch.main([])` returns 0 when `cli.main` returns 130. `launch.main(["situation", "list"])` returns the CLI code.
+- [ ] The SDK message contains no `.venv`, `Scripts`, `pip` or `python.exe`, and it names `LEEME.txt`. A grep test: no string literal in `src/` contains `.venv\\Scripts`.
+- [ ] `tests/test_launchers_static.py` reads the three launchers as text and checks:
+  - Each file contains exactly one `uv run --frozen simulador` call.
+  - Each file sets `UV_PROJECT_ENVIRONMENT=.venv-simulador`.
+  - Each file goes to its own folder (`%~dp0` or `dirname "$0"`).
+  - Each file contains the plain message for a missing `uv` and the message for a failed start, and waits for a key (`pause` or `read`).
+  - `Simulador.bat` has CRLF line ends and contains `chcp 65001`. `simulador.sh` and `Simulador.command` have LF line ends and start with `#!/bin/sh`.
+  - No launcher contains `python`, `pip` or `.venv\`.
+  - `git ls-files -s` shows mode `100755` for `Simulador.command` and `simulador.sh`. The test is skipped when `git` is not available.
+- [ ] `tests/test_packaging.py`: `[project.scripts]` has `simulador = "src.launch:main"`. `opencode-py` keeps `<0.9`. `uv.lock` exists and has an `opencode-py` entry with a `0.8` version. `.python-version` contains `3.13`.
+- [ ] `.gitignore` contains `.venv-simulador/` and `/settings.json`. `.gitattributes` contains the three line-end rules.
+- [ ] `LEEME.txt` exists, has the parts "Para quien instala" and "Para quien usa el programa", and names the three launchers.
+
+Manual checks (in the phase report, not tests): start `Simulador.bat` with a double-click on Windows. Start `Simulador.command` on macOS and `simulador.sh` on Linux when a machine is available. Otherwise the report lists them as not verified. Open the app in the default Windows console font and look at the symbols (G55).
+
+Exit criteria: the section 4 phase rules pass. A double-click on `Simulador.bat` on a Windows machine without the developer `.venv` opens the hub. The developer `.venv` and its test command work as before.
+
+Closes: G01, G03, G05, G55 (4 findings).
+- G01: 11.1 asks for `Instalar.bat` with `pip`. 11.4 replaces it with `uv` and three launchers.
+- G03: `LEEME.txt` in plain Spanish. `README.md` stays for developers.
+- G05: the launchers replace the typed command. The desktop shortcut of G05 is not part of this phase (decision A40).
+- G55: the Windows launcher sets UTF-8. The words stay next to each symbol. A manual check in the default console font is in the phase report.
+
+### Phase 11: Model setup assistant and start check
+
+Goal: the person who installs sets up the model access one time, with a setup assistant and a "Probar conexión" action. The end user never sees this setup. At each start the app checks the model in the background, and it only warns. Each action that needs the model warns before the user types anything. Model errors tell the end user to ask the person who installed the app.
+
+Binding requirements:
+R-MOD-1 A first-run setup assistant is for the person who installs. It opens automatically only when `settings.json` has no `setup_done_at` and no `setup_skipped_at`, in an interactive TUI start that is not demo. It is also available in the tools menu and as the CLI subcommand `setup`.
+R-MOD-2 The assistant has the action "Probar conexión". It makes one real model call and shows the result.
+R-MOD-3 The app stores only settings that are not secret, in `<data_root>/settings.json` (the Phase 10 location). Git ignores this file. The credentials stay in the own store of the program `opencode`. The app never reads, writes or logs a key, a token or a password.
+R-MOD-4 The start check runs in a background thread. It never blocks the hub and never stops a feature. When the check fails, a yellow line shows on each screen. It says that the AI does not respond, what still works, and "Pide ayuda a quien te lo instaló".
+R-MOD-5 Each action that needs the model checks the health state before its first question. When the state is `failed`, it warns and asks to continue, with No as the default. When the state is `unknown`, `ok` or `demo`, it does not warn.
+R-MOD-6 In the TUI, a model error says "Pide ayuda a quien te lo instaló." The technical text is behind "Detalles técnicos" and in the log. CLI subcommands and `--plain` keep the exact messages.
+R-MOD-7 Demo mode is available from the hub without a flag. The demo banner is one plain line.
+
+Data model and storage:
+- `UserSettings` (Phase 10) gets `setup_done_at: str = ""`, `setup_skipped_at: str = ""` and `start_check: bool = True`.
+- New `src/storage/settings.py`: `SettingsStore(layout)` with `load() -> UserSettings` and `save(settings)` (`write_json_atomic`).
+- `AppError` gets two keyword arguments with defaults: `code: str = ""` and `details: str = ""`. `message_es` does not change. The `OpencodeError` raise sites set `code` to `llm_sdk_missing`, `llm_start_failed`, `llm_call_failed` or `llm_empty_reply`, and set `details` to the raw exception text.
+- Migration: none. A data root without `settings.json` works as today.
+
+Services:
+- New `src/services/model_check.py`:
+  - `ModelHealth`: `state: Literal["unknown", "ok", "failed", "demo", "off"]`, `reason: Literal["", "no_program", "start_failed", "call_failed", "empty_reply"]`, `details: str`, `checked_at: str`.
+  - `check_model(runtime_factory, which=shutil.which) -> ModelHealth`. Step 1: `which("opencode")`. If it gives `None`, the result is `failed` with reason `no_program`, and no runtime starts. Step 2: one `runtime.one_shot(prompts.HEALTH_CHECK_PROMPT)`. A text that is not empty gives `ok`. An `LLMError` gives `failed`, with the reason from its `code`. The runtime is always closed.
+  - `HealthMonitor`: a thread-safe holder. `start_background(runtime_factory)` runs `check_model` in a daemon thread. `state()` returns a copy. `record_success()` and `record_failure(exc)` set the state after each real model job, so the warning follows the last real result (decision A43).
+- `llm/prompts.py`: new constant `HEALTH_CHECK_PROMPT = "Responde solo con la palabra: ok"`. No other prompt changes.
+- `llm/fake.py`: `DemoScript` answers the health prompt with "ok".
+
+TUI changes:
+- `Context` gets `health: HealthMonitor | None`, `health_banner()` and `require_model(action_es: str) -> bool`.
+- `ui/cli._run_tui` starts the monitor. It does not start it in demo mode, in `--plain`, without a TTY, or when `start_check` is false.
+- Start path (`launch.main` and `_run_tui`): the assistant opens before the hub when R-MOD-1 applies (decision A44).
+- New `src/ui/tui/setup_screen.py`: `setup_assistant(ctx, store) -> bool`. The audience is the installer person, so the screens can name `opencode` and the model id:
+  - Start: "Configuración de la inteligencia artificial. Esto lo hace quien instala el programa, una sola vez." Choices: "1) Configurar ahora" and "2) Saltar (quien use el programa verá un aviso)". "Saltar" writes `setup_skipped_at`.
+  - Program check: when `which("opencode")` gives `None`: "No encontré el programa opencode en este equipo. Instálalo (mira LEEME.txt, parte 'Para quien instala') y vuelve a abrir este asistente."
+  - Model: "Modelo de IA: <model>". Choices: "1) Usar este" and "2) Escribir otro (formato proveedor/modelo)".
+  - Sign in: "1) Iniciar sesión en el proveedor (abre 'opencode auth login' en esta ventana)" and "2) Ya está hecho". Choice 1 runs `subprocess.run(["opencode", "auth", "login"])` with the stdio of the app (decision A36).
+  - Test: "1) Probar conexión", "2) Guardar sin probar", "3) Cancelar". During the test: "Probando la conexión...". On success: "La conexión funciona. La IA respondió." Then the assistant saves `model` and `setup_done_at`. On failure: one plain sentence for the reason, then "Pulsa Enter para seguir · D Detalles técnicos", then the choices again.
+- Start check line (yellow, top of each screen, while the state is `failed`): "La IA no responde ahora. Puedes escribir temas, editar personajes y ver resultados. Para crear personajes, preparar o debatir, pide ayuda a quien te lo instaló." While the state is `unknown`, the hub shows the dim line "Comprobando que la IA responde...". When the state is `ok`, no line shows.
+- `require_model` call sites, each one before the first question of its flow: `cast_screen.generate_flow`, `cast_screen.propose_flow` (also from the template flow), `cast_screen.interview_flow` and the command `entrevista` of `review_persona`, the action "Proponer con IA" of `relations_screen`, `briefing_review.build_flow` (build, retry and re-run), the action "Regenerar" of `_review_action`, and `debate_screen.start_debate_flow` (before `settings_form`).
+- `require_model` text: "Esto necesita la inteligencia artificial, y ahora no responde. Pide ayuda a quien te lo instaló. ¿Quieres intentarlo igual?" The answer is a `confirm` with default No.
+- New `src/ui/friendly.py`: `FriendlyMessage(text, next_step, details)` and `friendly(exc, names=None) -> FriendlyMessage`. Phase 11 covers the four `llm_*` codes:
+  - `llm_sdk_missing`: "Falta un componente del programa." / "Pide ayuda a quien te lo instaló."
+  - `llm_start_failed`, `llm_call_failed`, `llm_empty_reply`: "La inteligencia artificial no respondió. Lo que ya estaba hecho está guardado." / "Pide ayuda a quien te lo instaló."
+- `Context.error(exc)` in the TUI prints `text` and `next_step`, then reads "Pulsa Enter para seguir · D Detalles técnicos". The key D prints `details`, `message_es` and the log path. In `--plain` it prints `message_es`, as today.
+- Failed briefing (G30), in `briefing_review.report_build`: "No pude hacer pensar a <Nombre>. Esto casi siempre es un problema de conexión con la IA. Pulsa Enter para intentarlo otra vez." After a second failure of the same character in the same session: "Sigue sin funcionar. Pide ayuda a quien te lo instaló." The run notes "La ejecución r-002 quedó como borrador..." and "La ejecución nueva no se activó..." become "Algunos personajes no pudieron pensar su punto de partida. Lo que salió bien está guardado." and "Ningún personaje pudo pensar su punto de partida. Sigue valiendo la preparación anterior." The table cell "FALLIDO: ..." becomes "no pudo pensar".
+- Settings screen (G04): `tools.show_settings` becomes the form "Ajustes":
+  - "1) Inteligencia artificial: <model> · Cambiar" opens the model, sign-in and test parts of the assistant.
+  - "2) Programa para escribir textos: <label_es> · Cambiar". Choices: "El editor del sistema", "Escribir aquí, en esta ventana" (stores `none`), "Otro programa (escribe su comando)". The result goes to `settings.json`.
+  - "3) Dónde se guardan tus cosas: <folder> · Abrir la carpeta" (`open_folder_command`). The folder does not change here (decision A45).
+  - "4) Opciones avanzadas" shows the current lines with `--model`, `OPENCODE_MODEL`, `ARGSIM_EDITOR`, `VISUAL`, `EDITOR`, `--data-root`, `ARGSIM_HOME` and the log path.
+  - "5) Configurar la inteligencia artificial (asistente)".
+- Demo mode (G06):
+  - The TUI banner is one line: "PRUEBA: las respuestas son inventadas. No vienen de una inteligencia artificial real." It shows one time per screen. The CLI `demo_banner()` keeps its text.
+  - New hub key `p) Probar sin inteligencia artificial`. It calls the new `config.enable_demo()` (it sets the demo override and keeps the other overrides), sets `ctx.demo = True` and sets `ctx.runtime_factory` to `demo_runtime`. Records get the model `demo`, as with `--fake`. Phase 13 moves the key into the numbered hub menu.
+
+CLI:
+- New subcommand `setup`: it runs the assistant.
+- `setup --check`: it runs `check_model` and prints the result with the technical text. The exit code is 0 for `ok` and 1 for `failed`.
+- No other CLI change. Each CLI error keeps its exact `message_es`.
+
+Test checklist (fake runtime only, no network):
+- [ ] `check_model` with a `which` that gives `None`: `failed` with `no_program`, and the runtime factory is never called.
+- [ ] A fake runtime that answers: `ok`, exactly one `one_shot` call with `HEALTH_CHECK_PROMPT`, and the runtime is closed.
+- [ ] A fake runtime that raises `OpencodeError(code="llm_start_failed")`: `failed` with `start_failed`, `details` holds the raw text, and the runtime is closed. An empty reply gives `empty_reply`.
+- [ ] `HealthMonitor.start_background` with a fake call that a `threading.Event` blocks: the hub shows and reads input while the state is `unknown`. The scripted `q` exits before the event is set.
+- [ ] `require_model` with `failed`: the first prompt of `propose_flow` is the warning. The answer N returns with no description prompt and zero runtime calls. With `unknown` and `ok` there is no warning.
+- [ ] One parametrized test: each call site in the list calls `require_model` before its first prompt.
+- [ ] With `failed`, the yellow line shows on the hub, the workspace and a step screen. The actions "edit the brief", "edit a persona", "view the result" and "compare" run with no warning.
+- [ ] First run without `settings.json`: the assistant opens. "Saltar" writes `setup_skipped_at`, and the next start does not open it. "Probar conexión" with a fake that answers saves `model` and `setup_done_at`. A fake that fails saves no `setup_done_at`, and D shows the details.
+- [ ] The assistant does not open in demo mode, in `--plain`, without a TTY, or when `setup_done_at` is set.
+- [ ] The sign-in action calls a patched `subprocess.run` with `["opencode", "auth", "login"]`. No test runs the real program.
+- [ ] After the assistant, `settings.json` contains only known fields, and no field name contains `key`, `token` or `secret`.
+- [ ] `friendly` for each `llm_*` code: the text contains no `opencode`, `PATH`, `SDK`, `JSON`, `credenciales` or `--model`. It contains "Pide ayuda a quien te lo instaló." `details` contains the raw text.
+- [ ] CLI `debate run --fake` with a patched runtime that fails prints the exact `message_es`, as before.
+- [ ] A briefing that fails two times for one character shows the second message.
+- [ ] Hub key `p`: the next generate uses the demo runtime, and the records have the model `demo`. The banner line shows one time per screen.
+- [ ] `setup --check` gives exit 0 and 1 with a patched `check_model`. `setup --help` gives exit 0.
+
+Exit criteria: the section 4 phase rules pass. With a fake runtime that fails, the app opens, shows the yellow line, and each action that does not need the model works. In demo mode no check runs.
+
+Closes: G02, G04, G06, G30 (4 findings).
+- G02: 11.1 proposes a box with an S/N question at start. 11.4 decides that the check only warns and never blocks. The box becomes the yellow line, and the demo choice moves to the hub key `p`.
+- G04: the form "Ajustes". The data folder shows with "Abrir la carpeta", but it does not change here (decision A45).
+- G06: one banner line and the hub choice "Probar sin inteligencia artificial".
+- G30: the failed-briefing text and "Detalles técnicos". 11.4 replaces "pide ayuda" with "Pide ayuda a quien te lo instaló".
+
+### Phase 12: Plain-language text layer
+
+Goal: each default screen text uses the plain Spanish of research.md 11.2, with the 11.4 renames. No slug, id, file name, CLI command, flag, JSON, SDK, PATH or English key shows in default text. Each error gives one next step. The technical text stays behind "Detalles técnicos", in the log, in the CLI and in `--plain`. No feature, command, flag or file name changes.
+
+Binding requirements:
+R-TXT-1 On-screen names: "situación" shows as "Tema de debate" (short form "tema"). The five steps show as Tema → Personajes → Preparación → Debate → Resultado. The CLI subcommands, the flags, the file and folder names, the JSON fields, the identifiers, `services.workspace.STEP_LABELS` and the CLI output keep their names.
+R-TXT-2 `src/ui/texts.py` holds the TUI text: each plain term and one-line explanation of research.md 11.2 (with the 11.4 changes), and the exact texts of this phase. Screens get their text from this module.
+R-TXT-3 Error translation: each `AppError` that the TUI shows goes through `ui.friendly.friendly`. The result has one plain sentence and one next step. It contains no CLI command, flag, JSON, SDK, PATH, file name or slug. The raw `message_es` is behind "Detalles técnicos". CLI subcommands and `--plain` print the raw `message_es`, as today.
+R-TXT-4 The debate settings form keeps its five questions, ranges, defaults and result keys (11.4: no presets). Each question gets plain words and one line of explanation.
+R-TXT-5 Private texts: the app still asks for each character, one by one. The Tema step stays pending while one text is missing (11.4). Only the words change: the screen says what a private text is and why the app asks for it.
+R-TXT-6 Progress: each model job keeps its progress line and elapsed time, and adds one calm line. No time estimate (11.4).
+R-TXT-7 A saved debate shows as a readable date, the topic title and the result, never as its id. The id stays in "Ver más detalles" and in the CLI.
+R-TXT-8 The user picks characters, topics, debates and options by number. A typed slug and the old letters still work as hidden shortcuts.
+R-TXT-9 A yes/no question says "Escribe S para sí o N para no" and gives the Enter default in words. It asks again after any other answer.
+R-TXT-10 The LLM prompts do not change. The output of each builder in `llm/prompts.py` stays byte-identical.
+
+Data model and storage:
+- `services/workspace.py`: `StepStatus` gets `reason_key: str = ""` and `reason_params: dict[str, Any]`. `Action` gets `params: dict[str, Any]`. Each existing reason path sets a key, for example `private_missing` with `{"agents": [...]}`. `label_es` and `reason_es` stay byte-identical for the CLI (decision A57).
+- `AppError.code` (Phase 11) gets set at the raise sites of G52: `situation_not_found`, `legacy_situation` and `damaged_file` (`storage/situations.py`), `persona_not_found` (`storage/personas.py`), `briefings_not_ready` (`services/briefing.py`), `cast_changed` (`services/debates.py`), `invalid_slug` (`storage/paths.py`), `llm_bad_json` (`services/cast.py`). The slug and the agents go into a new exception attribute `params`. `message_es` does not change.
+- `services.debates.DebateSummary` gets `counts: dict[str, int]` and `agent_count: int`, with defaults, for the text "a favor (2 de 3)".
+- Migration: none. No file on disk changes.
+
+New UI modules:
+- `src/ui/texts.py`:
+  - The terms and one-line explanations of 11.2.
+  - `STEP_TITLES`: `situacion` → "Tema", `cast` → "Personajes", `briefing` → "Preparación", `debate` → "Debate", `resultado` → "Resultado".
+  - `step_reason(step, names) -> str` and `action_label(action, names) -> str`: plain text from `reason_key`, `params` and the character names.
+  - `stance_phrase(stance)`: "a favor", "en contra", "no se decide".
+  - `confidence_phrase(value)`: 0-20 "con muy poca seguridad", 21-40 "con poca seguridad", 41-60 "con seguridad media", 61-80 "con bastante seguridad", 81-100 "con mucha seguridad", each with the number in brackets (decision A47).
+  - `outcome_sentence(outcome) -> str` (G44).
+  - `spanish_datetime(iso_utc, tz=None) -> str`, for example "13 de diciembre, 10:15". It uses a fixed table of month names, not `locale`. The time zone is a parameter for the tests.
+  - `debate_choice_label(summary, topic_title) -> str` (G43).
+  - `is_plain(text) -> bool`: false when the text contains a forbidden token. The forbidden tokens are a CLI subcommand word with an argument (`situation `, `cast `, `briefing `, `override `, `relation `, the `debate` subcommands, `migrate`), a flag (`--x`), `JSON`, `json`, `SDK`, `PATH`, `.json`, `opencode`, `python`, `pip`, `slug` and `identificador`.
+- `src/ui/friendly.py` (from Phase 11) gets the codes of G52 (table below). An exception without a code: an `InvalidInput` or a `Conflict` shows `message_es` when `is_plain(message_es)` is true. In all other cases the text is the generic sentence (decision A53).
+
+Prompter changes (`src/ui/input.py`):
+- `confirm(question, default)`: the prompt is "<question> Escribe S para sí o N para no. Si solo pulsas Enter, se elige No." (or "Sí"). The accepted answers stay `s`, `si`, `sí`, `y`, `yes`, `n`, `no`. Any other answer gives "No entendí. Escribe S para sí o N para no." and asks again (G10).
+- `choose(title, options, aliases=None, ...)`: it always shows numbers. A label of the form "g) Generar" shows as "1) Generar", and `g` stays a hidden alias. `b` and "volver" still go back.
+- `ask_line`: the hint becomes "(Enter vacío para cancelar. No se guarda nada si cancelas.)" (G57).
+- `_ask_block` (G19): "Escribe tu texto. Cuando termines, escribe .fin en una línea nueva y pulsa Enter." The prompt of each line shows the line number ("(línea 3) "). Ctrl+Z and Ctrl+D still end the text.
+- `ask_multiline` (G18): see the text table.
+
+TUI text, by finding. This is the exact default text. `<Nombre>` is the character name, never the slug:
+
+| Finding | Where | New default text |
+| --- | --- | --- |
+| G07 | `ui/cli.build_parser` (CLI) | argparse group titles "argumentos posicionales" and "opciones", `-h` text "muestra esta ayuda y sale". |
+| G09 | `tui/hub._situation_rows`, hub help | Status column: "<título> · te falta: <acción>", for example "Mi reunión · te falta: escribir lo que solo sabe Marcus". The help uses the terms of 11.2. |
+| G11 | `situation_screen.pick_personas`, `render.persona_table` | "Marca quién participa. Escribe los números, por ejemplo 1, 3." Columns "Nº · Nombre · Quién es". Empty list: "Todavía no tienes personajes. ¿Quieres que la IA cree algunos?" (yes opens the generate flow). The last choice "Opciones avanzadas (escribir un nombre interno)" shows the column "Slug" and accepts slugs. |
+| G12 | `situation_screen` overwrite questions | "Ya tienes un tema de debate con ese nombre ('<título>'). ¿Qué quieres hacer?" with "1) Poner otro nombre" and "2) Reemplazarlo. Se reemplazan sus personajes y sus textos. Sus debates guardados se conservan." Before the text is final, check the real effect in `services.situations.create` (G12 is partly inferred). |
+| G13 | template role questions | Before the first role: "Necesitas al menos 2 personajes." For each role: "¿Quién hace de <rol>? (Tipo de persona que encaja: <archetype_hint>)" with "1) <Nombre> ... N) Crear uno nuevo · N+1) Dejarlo vacío". The template title shows without its slug. The key `c` and a typed slug stay. |
+| G14 | template brief, `.fin` mode | Before the editor: "Verás un texto con partes entre [[ ]]. Cambia cada parte por tu información. Borra los corchetes." In `.fin` mode a choice "Rellenar hueco por hueco" asks one `ask_line` per `[[...]]` gap, in order. Workspace reason: "La descripción todavía tiene partes entre [[ ]] para completar." |
+| G15 | template summary | "Tipo de persona que encaja: <archetype_hint>". Defaults: "Cada persona hablará 4 veces. Habrá 2 vueltas. Al final todos oirán todo lo dicho (reunión general)." |
+| G16 | private texts (11.4: one by one) | Before the first question: "Ahora puedes escribir lo que solo sabe cada personaje: un secreto o un dato que los demás no conocen. El programa lo pide para cada uno, porque así cada personaje llega al debate con algo propio." For each character: "¿Escribir ahora lo que solo sabe <Nombre>?". Workspace reason: "Falta escribir lo que solo sabe: <Nombre>, <Nombre>." |
+| G17 | step 1 labels | "Descripción del tema (todos la conocen)", "Lo que solo sabe <Nombre>", "Quién participa". |
+| G18 | `ask_multiline` | Before Notepad: "Se abrirá el Bloc de notas. Escribe tu texto. Cuando termines, pulsa Archivo > Guardar y cierra la ventana. Después vuelve aquí." Other editors use their `label_es`. File header: "#> Escribe debajo de esta línea". Exit code not 0: "El editor se cerró sin guardar. No se cambió nada." Fast return: "¿Terminaste?" (a `confirm`). No change: "No cambiaste el texto. ¿Dejarlo como estaba?" |
+| G19 | `_ask_block` | See the Prompter changes. |
+| G23 | `cast_screen.generate_flow` | Before: "La IA va a inventar <n> personajes. No cierres la ventana." After: "Listo. Mira cada personaje y confirma que te gusta. Pulsa Enter para empezar." Workspace: "falta que mires a <Nombre>". |
+| G24 | propose and duplicate | "La IA te propone este personaje: <Nombre>. Todavía no está guardado. Revisa y cambia lo que quieras." Copy: "Haz una copia de <Nombre> y cambia lo que quieras. Por ejemplo, haz que se deje convencer menos." Name line: "El nuevo personaje se llamará '<nombre>'." |
+| G25 | `interview_screen` | "Pregúntale lo que quieras para ver cómo responde. Esto no es un debate y no se guarda." "Respuesta de 120 letras (máximo 600)". "⚑ Dijo algo que no acepta: <texto>". "¿Quieres que conozca el tema y sus secretos?". "Guardar esta conversación de prueba". "Repetir las mismas preguntas". |
+| G26 | example characters | Already done in the data (11.4 DONE). No code change. |
+| G29 | `briefing_review.overrides_flow` | "Decide tú lo que piensa <Nombre>. Lo que no decidas, lo decide la IA." Choices: "1) Si está a favor, en contra o no se decide", "2) Cuánta seguridad tiene (0 = ninguna, 100 = total)", "3) Qué opina, con sus palabras", "4) Quitar lo que decidí". Table title "Lo que decidiste tú". The cell "(libre)" becomes "(lo decide la IA)". Values show with `confidence_phrase`. |
+| G31 | re-run | "Empezar de nuevo con los cambios. Los personajes volverán a pensar su punto de partida con lo último que cambiaste. Tus textos y tus decisiones se conservan. Los debates anteriores se conservan. Lo que editaste a mano en la Preparación se pierde. ¿Seguir?" Stale hints: "Cambiaste a <Nombre> después de la última preparación. Empieza de nuevo para que el debate lo tenga en cuenta." and "Cambiaste cómo se llevan los personajes después de la última preparación. Empieza de nuevo para que el debate lo tenga en cuenta." |
+| G33 | `relations_screen` | "Si quieres, añade una nota corta (Enter para dejarla vacía. Escribe - para borrar la nota que hay)." Warning: "Para que el próximo debate use este cambio, tendrás que empezar de nuevo la Preparación. ¿Seguir?" The relation names stay. |
+| G34 | `debate_screen.settings_form` | See the settings table below. |
+| G35 | `ui/progress.ServiceProgress` | The progress line and elapsed time stay. One calm line per job: "Cada respuesta suele tardar menos de un minuto. No cierres la ventana." |
+| G36 | `start_debate_flow` | "Todavía no miraste lo que piensan <Nombre> y <Nombre> al empezar. ¿Empezar el debate así?" |
+| G42 | `engine/replay.py` event text | "[R1-P1]" becomes "Conversación 1 (<Nombre> y <Nombre>)". "Preparando a X..." becomes "<Nombre> se prepara...". "Aviso de protocolo (X): ..." becomes "<Nombre> respondió en un formato que el programa no entendió. El programa mantuvo su postura anterior." "No se pudo preparar a X: ..." becomes "<Nombre> no pudo prepararse. Esto casi siempre es un problema de conexión con la IA." "Aviso: en la ronda 2 nadie cambió de postura." becomes "En la vuelta 2 nadie cambió de idea." (decision A56) |
+| G43 | `result_screen`, `tools`, `compare_screen` | "13 de diciembre, 10:15 · terminó con votación · a favor (2 de 3)". Compare: "Elige el primer debate" and "Elige el segundo debate". |
+| G44 | `result_screen`, TUI outcome | "Resultado: la mayoría votó A FAVOR (2 de 3)." / "Resultado: la mayoría votó EN CONTRA (2 de 3)." / "Hubo empate." / "No votaron suficientes personas para decidir." / "El debate se cerró sin votar." / "El debate se cortó antes de votar." A failed vote: "No respondió". The weighted tally, the run, the model and the id move to "Ver más detalles". |
+| G45 | export | "Guardar el debate como documento". After the save: "Guardado como '<archivo>'. ¿Quieres abrir la carpeta?" (`open_folder_command`). The format stays `.md` (11.4). The file name follows decision A54. |
+| G46 | `replay_screen` | Menu: "1) Ver paso a paso", "2) Ver todo el texto", "3) Guardar como documento". Step prompt: "Pulsa Enter para ver lo siguiente. Escribe T para ver todo de golpe. Escribe S para salir." The letters `p`, `t`, `x` and `q` stay. |
+| G47 | `render.comparison_tables`, `compare_screen` | Sections "Cómo se configuró", "Qué pensaba cada uno al empezar", "Opiniones que decidiste tú", "Cómo se llevaban", "Cómo votaron", "Cómo fue cambiando de idea". "Semilla" moves to "Ver más detalles". Message: "Para comparar necesitas al menos dos debates de este tema." Key text "Mostrar también lo que no cambia". |
+| G48 | lists | "(formato antiguo)" becomes "(guardado con una versión anterior)". "[DEMO]" and "[MODO DEMO]" become "(de prueba)". |
+| G52 | all errors in the TUI | See the error table below. |
+| G53 | warnings | "No pude leer un personaje (<Nombre>). Puedes crearlo de nuevo o pedir ayuda." The name comes from the file when the app can read it. Otherwise it comes from the file stem, with spaces for dashes and a capital first letter. "FALTA: créalo o genéralo" becomes "Falta crear este personaje." A missing field: "Falta <campo en español>. Escríbelo antes de guardar." |
+| G54 | long jobs | Each failure text has three parts: what happened, what is saved, what to do next. "Interrumpido. Los briefings ya generados quedaron guardados." becomes "Paraste la preparación. Lo que ya estaba hecho está guardado. Para seguir, abre el tema y pulsa Enter." "Esta terminal no admite el panel en vivo; se usa el modo texto." becomes "Esta ventana no puede mostrar el panel del debate. El debate sigue en modo texto. Todo se guarda igual." |
+| G56 | all screens | "personaje" on screen. "agente", "participante" and "elenco" do not show in default text. |
+| G57 | `ask_line` | See the Prompter changes. |
+
+Debate settings form (G34, 11.4). The keys, ranges and defaults do not change:
+
+| Key | Question | Explanation line |
+| --- | --- | --- |
+| `min_turns_per_agent` | "¿Cuántas veces habla como mínimo cada personaje en cada conversación de dos? (1-20)" | "Cada conversación dura por lo menos este número de intervenciones de cada uno." |
+| `max_rounds` | "¿Cuántas vueltas como máximo? (1-10)" | "En cada vuelta, cada personaje habla a solas con otro. Después de la última vuelta se vota." |
+| `plenary` | "¿Hacer una reunión general antes de votar?" | "Al final, todos oyen todo lo dicho antes de votar." |
+| `min_turns_before_early_end` | "¿Cuántas veces debe hablar cada uno antes de poder terminar antes de tiempo? (1-20)" | "Si los dos quieren dejar de hablar, la conversación termina antes, pero nunca antes de este número." |
+| `max_parallel_pairs` | "¿Cuántas conversaciones a la vez? (1-6)" | "Todavía no disponible: las conversaciones van de una en una." |
+
+After the form: "Cada persona hablará <n> veces. Habrá hasta <m> vueltas. Al final se vota." When `plenary` is true, the text "Antes, habrá una reunión general." follows.
+
+Error table (G52). The next step is part of the text:
+
+| Code | Text | Next step |
+| --- | --- | --- |
+| `situation_not_found` | "No encontré ese tema de debate." | "Pulsa Enter para volver a la lista." |
+| `legacy_situation` | "Este tema se guardó con una versión anterior del programa." | "Pulsa Enter para arreglarlo. No se borra nada." (it runs the migration) |
+| `damaged_file` | "No pude leer los datos de este tema." | "Pide ayuda a quien te lo instaló." |
+| `persona_not_found` | "No encontré ese personaje." | "Pulsa Enter para crearlo ahora." |
+| `briefings_not_ready` | "Todavía falta preparar a algunos personajes: <Nombre>, <Nombre>." | "Pulsa Enter para ir a la Preparación." |
+| `cast_changed` | "Cambiaste quién participa después de la última preparación." | "Pulsa Enter para empezar de nuevo con los cambios." |
+| `invalid_slug` | "Ese nombre no sirve." | "Escribe un nombre con al menos una letra o un número." |
+| `llm_bad_json` | "La IA respondió algo que el programa no entendió." | "Pulsa Enter para intentarlo otra vez." |
+| `llm_*` | Phase 11 | Phase 11 |
+| no code, not plain | "Algo salió mal. Lo que ya estaba guardado se conserva." | "Pulsa Enter para seguir. Si se repite, pide ayuda a quien te lo instaló." |
+
+Engine and LLM prompt changes: no prompt changes (R-TXT-10). `engine/replay.py` changes only the text that it shows (G42). The CLI `debate replay` and `--plain` show the new text too (decision A56).
+
+CLI: no subcommand, flag or error text changes. Two visible changes: the argparse group titles and the `-h` text in Spanish (G07), and the replay text (G42).
+
+Work units: this phase is large. Do it in four work units. Each work unit ends green. The units are: (a) `texts.py`, `friendly.py`, the error codes and the Prompter, (b) the hub, Tema and Personajes screens, (c) Preparación, the debate settings form and the progress text, (d) Resultado, replay, compare and the lists of debates.
+
+Test checklist (fake runtime only, no network):
+- [ ] `texts.py` contains each "Plain Spanish" term of 11.2, except the rows that 11.4 changes. A test holds the list.
+- [ ] `spanish_datetime`, table-driven: all 12 month names, a UTC time with a fixed time zone, midnight and noon.
+- [ ] `debate_choice_label` for a debate with votes, a closed debate, an interrupted debate, a demo debate and a legacy debate. No label contains the id.
+- [ ] `confirm`: "claro" asks again with the warning. `s`, `sí`, `si`, `y`, `yes` give True. `n`, `no` give False. Enter gives the default. The prompt contains "Escribe S para sí o N para no" and the default in words.
+- [ ] `choose` shows numbers only. The old letters still select their action. `b` goes back.
+- [ ] `pick_personas`: "1, 3" selects two characters. The typed slug `pepe` still selects. The default table has no "Slug" column. "Opciones avanzadas" shows it. An empty list offers the generate flow.
+- [ ] `friendly`: each code gives a text and a next step, and both pass `is_plain`. `details` holds the raw `message_es`. An exception without a code and with a text that is not plain gives the generic sentence.
+- [ ] Grep test: each `raise` of an `AppError` subclass in `src/` with a literal that fails `is_plain` has a `code=` argument.
+- [ ] TUI `Context.error` shows the friendly text, and D shows the details. `--plain` prints the raw `message_es`.
+- [ ] CLI output does not change: `situation status` prints the same text as before, and all CLI error tests pass with no change.
+- [ ] Breadcrumb "Paso 3/5 · Preparación". The workspace shows Tema, Personajes, Preparación, Debate, Resultado. `STEP_LABELS` does not change.
+- [ ] Each reason path of `workspace_status` sets `reason_key` (the Phase 2 table test gets the keys). `reason_es` stays byte-identical.
+- [ ] `settings_form` asks five questions with the same ranges, defaults and result keys. Each question prints its explanation line. The summary is in words.
+- [ ] Private texts: one question per character with the explanation. The Tema step stays pending while one text is missing (the Phase 2 workspace tests pass).
+- [ ] Progress: the calm line shows one time per job. No TUI text matches the pattern of a time estimate (`\d+ minutos?`).
+- [ ] The lists of debates in Resultado, Herramientas and compare show date labels and no id. The id shows in "Ver más detalles".
+- [ ] Editor texts: the Notepad sentence shows before the editor opens. No text contains "código". The `.fin` text shows the line number.
+- [ ] "Rellenar hueco por hueco" fills each `[[...]]` in order with scripted answers, and the result has no `[[`.
+- [ ] Wording audit v2: a scripted journey with the demo runtime (hub, new topic, characters, preparation, result, compare) records the console. The output passes `is_plain` and contains no slug of the fixture characters.
+- [ ] The prompt golden tests of Phases 3, 5 and 6 pass with no change.
+- [ ] Replay: new golden text with "Conversación 1 (Elena y Marcus)". The text from `events.jsonl` and the text from the record lists are still equal.
+- [ ] `--help` contains "opciones" and does not contain "show this help message".
+- [ ] The Phase 4 wording test in `tests/test_cli.py` gets the new terms. No assertion is removed without a replacement.
+
+Exit criteria: the section 4 phase rules pass. A demo journey from the hub to the result shows no slug, id, CLI command or English key in default text.
+
+Closes: G07, G09, G10, G11, G12, G13, G14, G15, G16, G17, G18, G19, G23, G24, G25, G26, G29, G31, G33, G34, G35, G36, G42, G43, G44, G45, G46, G47, G48, G52, G53, G54, G56, G57 (34 findings).
+- G16: 11.1 proposes one optional question for all characters. 11.4 keeps one question per character.
+- G23 and G35: 11.1 proposes a time estimate. 11.4 decides no estimate. The calm line replaces it.
+- G34: 11.1 proposes length presets. 11.4 decides no presets.
+- G45: 11.1 proposes a `.txt` or `.html` copy. 11.4 keeps `.md` only.
+- G26: already done in the data (11.4 DONE).
+- 11.1 uses "conversación" for a situation. 11.4 decides "Tema de debate".
+
+### Phase 13: Guided workspace
+
+Goal: one mode, guided by default. The workspace shows the next step large, with "Pulsa Enter para continuar". The other options are behind "Más opciones". The key `m` shows the full current menu. Back and Ctrl+C act the same way on all screens.
+
+Binding requirements:
+R-GUI-1 There is one mode. There is no separate guided mode and no switch (11.4).
+R-GUI-2 The workspace still shows the checklist of the five steps with their states (R-UX-1). Below it, a panel shows the next step large, with "Pulsa Enter para continuar".
+R-GUI-3 The other options are behind "Más opciones" (key `m`). `m` shows the full current menu of the screen. Each old key (`1`-`5`, `r`, `t` and the step letters) still works when the menu does not show.
+R-GUI-4 The hub, the Personajes step, the Preparación step, the per-character review and the tools menu use the same pattern. Each one shows a short numbered list, with the main actions first and "Más opciones" last.
+R-GUI-5 Back and Ctrl+C follow the table below. Each screen shows its way back in one line.
+R-GUI-6 `?` or `ayuda` opens a one-screen help on each screen. The help gives the goal of the screen in one sentence and the next key to press.
+R-GUI-7 No feature is removed. The feature check of research.md 11.5 becomes a test.
+
+Back and Ctrl+C rules:
+
+| Where | B or "volver" | Ctrl+C | End of input |
+| --- | --- | --- | --- |
+| Hub | does nothing ("Salir" is a menu item) | "¿Salir del programa?" (`confirm`, default Sí) | quits |
+| Workspace, step screens, tools, numbered lists, number questions | up one level | up one level, with "Volviste atrás. Lo que ya estaba guardado se conserva." | up one level |
+| Free text line (`ask_line`) | "B" is text (a name can be "B"). Empty Enter cancels. | up one level, with the same sentence | up one level |
+| Editor and `.fin` block | not used | cancels this text, with the same sentence | ends the block (as today) |
+| Live debate, running | not used | pause (as today), with "Pausé. Tu trabajo está guardado." Phase 15 adds the key hint. | quit (as today) |
+| Live debate, paused | not used | the exit question (as today) | quit (as today) |
+| Exit wait after a quit | not used | a second Ctrl+C forces the exit (as today) | not used |
+
+The effect of Ctrl+C does not change on any screen (research.md 11.5). Only the messages change. The screens do not teach Ctrl+C. The footer of each screen says "B Volver" where B works.
+
+New module `src/ui/tui/guided.py`:
+- `GuidedOption(key, label_es)`.
+- `guided_choice(ctx, screen_key, main, more, aliases=None, next_label=None) -> str`:
+  - With `next_label`, it shows the large panel "<next_label>" and "Pulsa Enter para continuar". Enter returns the key of the next action.
+  - It shows `main` with numbers, then "Más opciones", then the footer "M Más opciones · ? Ayuda · B Volver".
+  - `m` shows all options (`main`, then `more`, with the numbers that follow).
+  - A number selects an option of the full list, also when `m` was not pressed. An alias selects its option. `?` and `ayuda` show `texts.HELP_BY_SCREEN[screen_key]`. `b` raises `Back`.
+
+TUI changes:
+- Hub (`tui/hub.py`, G08): "¿Qué quieres hacer?" with "1) Empezar un tema de debate nuevo", "2) Seguir con un tema que ya tengo", "3) Copiar un tema de debate", "4) Probar sin inteligencia artificial", "5) Más opciones", "6) Ayuda", "7) Salir".
+  - With no topic, a first-run text shows: "Un tema de debate es la situación que quieres simular, por ejemplo una reunión de vecinos. Pulsa Enter para crear el primero." Enter selects 1.
+  - With topics, the large panel says "Pulsa Enter para seguir con '<título>'". The title is the topic with the latest `updated_at`.
+  - Choice 2 shows the numbered list of topics with the Phase 12 status column.
+  - The keys `n`, `d`, `t`, `h`, `p`, `q` and a typed slug still work. A number at the top level selects a menu item (decision A52).
+- Workspace (`tui/workspace.py`, G51): the checklist, then the large panel with `action_label(next_action)` and "Pulsa Enter para continuar", then the footer "Enter Seguir con lo que toca · M Más opciones · ? Ayuda · B Volver". `m` shows "1-5) Ir a un paso · R) Empezar de nuevo con los cambios · T) Herramientas".
+- Personajes step (`cast_screen.cast_screen`, G22): main options "1) Crear personajes con ayuda de la IA" and "2) Usar personajes que ya tengo". Choice 1 asks "1) Que la IA invente varios" or "2) Descríbelo con tus palabras". "Más opciones": "Cambiar un personaje", "Mirar los personajes que faltan por revisar", "Probar un personaje con preguntas", "Hacer una copia de un personaje". The letters `g`, `c`, `e`, `v`, `s`, `i`, `d` stay as aliases.
+- Preparación step (`briefing_review.briefing_screen`, G28): the explanation "Antes del debate, cada personaje se forma una idea sobre el tema. Tú puedes dejar que la IA decida o escribir tú lo que piensa." Main option "1) Hacer que la IA piense su punto de partida". "Más opciones": "Escribir yo lo que piensa alguien", "Cómo se llevan entre ellos (opcional)", "Revisar lo que pensó cada uno", "Empezar de nuevo con los cambios". The letters `o`, `l`, `g`, `r`, `n` stay as aliases.
+- Per-character review (`briefing_review.review_flow` and `_review_action`, G32): the view "Lo que piensa <Nombre>:", "Opina: <texto>", "Está: <stance_phrase>, <confidence_phrase>", "Lo decidió: la IA" (or "tú", "lo cambiaste tú", "valor inicial"). Menu: "1) Está bien", "2) Cambiar lo que opina", "3) Cambiar si está a favor o en contra", "4) Cambiar cuánta seguridad tiene", "5) Que la IA lo piense otra vez", "6) Pasar al siguiente". The letters `a`, `e`, `p`, `c`, `g`, `s` stay as aliases in this menu only.
+- Tools (`tui/tools.tools_menu`, G49): three groups.
+  - "1) Mis personajes": ver, cambiar, hacer una copia.
+  - "2) Mis temas de debate y debates": ver todos los temas, copiar un tema, ver todos los debates (también los de versiones anteriores), volver a ver un debate, comparar dos debates, ver los modelos de tema.
+  - "3) Ajustes y mantenimiento": "Ajustes" (Phase 11 form), "Configurar la inteligencia artificial", "Arreglar temas de una versión anterior" (the migration).
+  - All 11 old actions stay. The automatic migration offer at start (`_auto_migrate`) stays.
+- Help (G50): `texts.HELP_BY_SCREEN` has one entry for the hub, the workspace, each of the five steps, the review, the tools and the settings. `?` and `ayuda` work on each of these screens.
+- `require_model` (Phase 11) stays at the start of each model flow in the new menus.
+
+CLI: no change.
+
+Test checklist (fake runtime only, no network):
+- [ ] Workspace: the render has the checklist of five steps, the large panel and the footer. The panel has the action and "Pulsa Enter para continuar". The old menu line shows only after `m`.
+- [ ] Enter runs the next action. The Phase 4 test for this passes.
+- [ ] `m` shows each option. Each old key (`1`-`5`, `r`, `t`, `b`) works without `m`.
+- [ ] Hub: the numbered menu shows. `n`, `d`, `t`, `h`, `p`, `q` and a typed slug still work. With no topic, the first-run text shows and Enter opens the creation flow. With topics, Enter opens the latest topic.
+- [ ] Personajes, Preparación, review and tools: a parametrized test maps each old letter to the same service call as before.
+- [ ] Feature check: a test table from research.md 11.5 maps each feature to a path of keys. Scripted input reaches the service call of each feature with the fake runtime. No feature is missing.
+- [ ] Back and Ctrl+C, parametrized over the screens of the table. B goes up one level. Ctrl+C goes up one level with the sentence. Ctrl+C in the hub asks to quit. End of input acts as in the table.
+- [ ] `?` and `ayuda` on each screen of `HELP_BY_SCREEN` show a help text that passes `is_plain`.
+- [ ] The wording audit v2 of Phase 12 passes on the new screens.
+- [ ] The `require_model` test of Phase 11 passes.
+
+Exit criteria: the section 4 phase rules pass. A demo journey with only Enter, numbers and "S/N" answers goes from an empty data root to a result.
+
+Closes: G08, G22, G28, G32, G38, G49, G50, G51 (8 findings).
+- G08: 11.1 uses "conversación". 11.4 decides "Tema de debate".
+- G28: 11.1 proposes the step name "Qué piensa cada uno al empezar". 11.4 decides "Preparación". The sentence of G28 stays as the explanation of the step.
+- G38: the effect of Ctrl+C does not change (research.md 11.5). The messages become one sentence each. Phase 15 completes the live debate text.
+
+### Phase 14: Personality as words
+
+Goal: the five personality parameters show as words by default. Each word maps to a fixed number range, so no precision is lost. The numbers stay behind "Ajustar con números". There, both ends show in plain words, and the matching word shows next to the number while the user changes it. The user edits a field by its number or its plain label.
+
+Binding requirements:
+R-SCL-1 By default, each of the four numeric parameters shows as one word of a 5-word scale, with the number in brackets. The style shows as a plain phrase.
+R-SCL-2 Each word maps to a fixed range of numbers. The five ranges cover 0-10 with no gap and no overlap. A word selection sets the fixed value of its range. When the current value is already in the range of the selected word, the value does not change.
+R-SCL-3 "Ajustar con números" shows both ends of each parameter in plain words, for example "0 = no se deja convencer nunca · 10 = cambia de opinión enseguida". It shows the matching word next to the number while the user types it.
+R-SCL-4 The user edits a field by its number or its plain label. The English keys, `ok`, `q` and `entrevista` still work as hidden aliases. The column with the English keys is in "Opciones avanzadas".
+R-SCL-5 A list field (values, red lines) takes one value per line. The separator `;` is still accepted.
+R-SCL-6 The interview panel and the compare tables show the same words, with the number in brackets.
+R-SCL-7 The stored values, `check_persona`, `PersonaIssue`, `save_reviewed`, the CLI and the LLM prompts do not change.
+
+Word scales (decision A48). The ranges for the four numeric parameters are 0-1, 2-3, 4-6, 7-8 and 9-10. The fixed values are 0, 3, 5, 7 and 10:
+
+| Parameter | Label | Words (in range order) | 0 end | 10 end | Line "Si lo subes" |
+| --- | --- | --- | --- | --- | --- |
+| `persuasibility` | "Se deja convencer" | nada · poco · normal · bastante · mucho | "0 = no se deja convencer nunca" | "10 = cambia de opinión enseguida" | "Si lo subes, cambia de idea con más facilidad." |
+| `assertiveness` | "Cómo defiende su idea" | con mucha calma · con calma · normal · con firmeza · con mucha firmeza | "0 = cede y busca el acuerdo" | "10 = defiende su idea con mucha firmeza" | "Si lo subes, habla con más firmeza." |
+| `verbosity` | "Cuánto habla" | muy poco · poco · normal · bastante · mucho | "0 = respuestas muy cortas" | "10 = respuestas muy largas" | "Si lo subes, da respuestas más largas." |
+| `emotionality` | "Cómo razona" | solo con la cabeza · más con la cabeza · mitad y mitad · más con el corazón · solo con el corazón | "0 = solo datos y razones" | "10 = sobre todo sentimientos" | "Si lo subes, usa más los sentimientos que los datos." |
+
+`argument_style`, label "Cómo convence": "1) con lógica" (`logical`), "2) con ejemplos de su vida" (`anecdotal`), "3) citando a quien sabe" (`authority`), "4) con valores y ética" (`ethical`).
+
+New module `src/ui/scales.py` (pure, no I/O):
+- `ParamScale`: `param`, `label_es`, `words` (5), `ranges` (5 pairs), `set_values` (5), `low_end_es`, `high_end_es`, `raise_hint_es`.
+- `SCALES: dict[str, ParamScale]` and `STYLE_CHOICES: tuple[tuple[str, str], ...]`.
+- `word_for(param, value) -> str`, `value_for_word(param, index, current) -> int`, `describe(param, value) -> str` (for example "poco (3)").
+
+TUI changes:
+- Review screen (`cast_screen.review_table` and `review_persona`, G21): a numbered list replaces the table with English keys. The order follows `REVIEW_FIELDS`:
+  - "1) Nombre", "2) Quién es (tipo de persona)", "3) Cómo es (descripción)", "4) Lo que valora", "5) Cómo habla", "6) Lo que no acepta", "7) Su historia", "8) Se deja convencer", "9) Cómo defiende su idea", "10) Cuánto habla", "11) Cómo razona", "12) Cómo convence", each with its current value in words.
+  - Then "13) Guardar", "14) Probar con preguntas", "15) Cancelar", "16) Opciones avanzadas".
+  - The prompt: "Escribe el número de lo que quieres cambiar".
+  - "Opciones avanzadas" shows the Phase 4 table with the English keys.
+  - A value from the defaults shows "(valor inicial: confírmalo o cámbialo)".
+- Parameter edit: the numbers 8-11 show the word list, for example "1) nada 2) poco 3) normal 4) bastante 5) mucho 6) Ajustar con números", the line "Si lo subes" and the current word. The number 12 shows `STYLE_CHOICES`.
+- "Ajustar con números": it shows "<label>" and "<low_end_es> · <high_end_es>", then asks with the new `Prompter.ask_scaled_int(label, lo, hi, default, describe)`. In a TTY, the reader shows `describe(value)` in a bottom toolbar while the user types (for example "= bastante"). In plain mode, after a valid number, the prompter prints "7 = bastante".
+- Issue text: `describe_issues` stays for the CLI. The TUI shows each `PersonaIssue` as "<label>: el valor <raw> no sirve. Elige una palabra o un número del 0 al 10." A missing field: "Falta <label>. Escríbelo antes de guardar."
+- List fields (G27): "Escribe un valor por línea. Una línea vacía termina." A `;` in a line still splits it.
+- `_edit_one_field` keeps its signature. The interview action `e` and the duplicate flow use the new screen.
+- Interview (`interview_screen._draft_table`): "Se deja convencer · poco (3)" and the style phrase.
+- Compare (`render.comparison_tables`): a parameter row shows "poco (3)" in column A and "bastante (7)" in column B.
+- `Reader` protocol (`ui/input.py`): a new optional argument `toolbar: Callable[[str], str] | None`. `make_tty_reader` passes it to `session.prompt(bottom_toolbar=...)`. `input_reader` ignores it.
+
+CLI: no change. `cast create`, `cast edit` and `cast review` keep the numbers 0-10 and the tokens `logical|anecdotal|authority|ethical` (research.md 11.5).
+
+Test checklist (fake runtime only, no network):
+- [ ] For each numeric parameter: each value 0-10 maps to exactly one word. The ranges have no gap and no overlap. Each fixed value is in its range.
+- [ ] `value_for_word` keeps 6 when the word is "normal", and sets 3 for "poco" when the value is 6.
+- [ ] Review screen with scripted input: "8" then "2" sets `persuasibility` 3 in the draft. The typed key `persuasibility` and a number still work. `ok`, `q` and `entrevista` still work. "13" saves through `save_reviewed`.
+- [ ] "Ajustar con números" shows both ends. A value out of range asks again. The toolbar function gives the correct word for each value 0-10. Plain mode prints "7 = bastante".
+- [ ] A list field: three lines give a list of three. "a; b" gives two items.
+- [ ] Issue text: a plain sentence with the Spanish label and no English key.
+- [ ] Interview table and compare tables: new golden text at width 100 with words and numbers.
+- [ ] An edit through words that ends at the same value leaves `persona_hash`, the saved JSON and the priming prompt byte-identical.
+- [ ] The CLI tests of `cast create` and `cast review` pass with no change.
+- [ ] The wording audit v2 of Phase 12 passes on the review screen.
+
+Exit criteria: the section 4 phase rules pass. The user can create, edit and save a persona with only numbers and words, and can reach each value 0-10 through "Ajustar con números".
+
+Closes: G20, G21, G27 (3 findings).
+
+### Phase 15: Debate key bar
+
+Goal: the live debate has a Spanish key bar that is always visible. One key press starts an action. A key asks for each missing value with a numbered list. The typed commands stay, in Spanish and in English. The live panel uses plain words.
+
+Binding requirements:
+R-KEY-1 The bottom line of the live debate screen always shows exactly: "P Pausar · D Agregar un dato · G Preguntar a un personaje · V Votar ya · S Salir" (11.4). While the debate is paused, the first item shows "P Seguir" (decision A50).
+R-KEY-2 A key acts on one press, without Enter, only when the command line is empty. The keys are not case-sensitive.
+R-KEY-3 A key asks for each missing value with a numbered list or a plain question. The user never types a slug or a pair id.
+R-KEY-4 The typed commands stay, in Spanish and in English. No command is removed.
+R-KEY-5 `--plain` and a session without a TTY keep the typed command loop, with the Spanish aliases and no key bar.
+R-KEY-6 The live panel and the status view use plain words (G40, G41). The detailed table stays behind the typed command `estado` or `status`.
+
+Key actions:
+
+| Key | Running | Paused | Questions |
+| --- | --- | --- | --- |
+| P | `Pause` | `Resume` | none |
+| D | `Fact` | `Fact` | "Escribe el dato que oirán todos los personajes" (`ask_multiline`) |
+| G | `Ask` | `Ask` | "¿A quién le preguntas?" with the numbered names, then "¿Qué le preguntas?" (`ask_multiline`) |
+| V | `Vote` and `Resume` | `Vote` and `Resume` | "¿Pasar a votar ya?" (`confirm`) |
+| S | exit choice | exit choice | "1) Salir (el debate se guarda como interrumpido)", "2) Cerrar el debate sin votar", "3) Volver al debate" |
+
+The S choice keeps `close` reachable by key (decision A50). Choice 1 sends `Quit`. Choice 2 sends `Close` and `Resume`.
+
+Typed command aliases. One table, `COMMAND_ALIASES` in `ui/plain.py`, that `parse_command` uses in both modes:
+
+| English | Spanish |
+| --- | --- |
+| `pause` | `pausar`, `pausa` |
+| `resume` | `seguir` |
+| `step` | `paso` |
+| `more` | `mas`, `más` |
+| `fact` | `dato`, `hecho` |
+| `ask` | `preguntar` |
+| `status` | `estado` |
+| `log` | `registro` |
+| `vote` | `votar` |
+| `close` | `cerrar` |
+| `q` | `salir` |
+| `help` | `ayuda` |
+
+- `preguntar` or `ask` without a slug asks for the character with a numbered list, in both modes (G39). A typed slug still works.
+- `mas` or `more` without arguments asks "¿Qué conversación quieres alargar?" with "1) <Nombre> y <Nombre>" and the other pairs, then "¿Cuántas intervenciones más? [2]".
+- `DebateCompleter` offers the Spanish words first, then the English words.
+- The help lists the Spanish word and, in a second column, "(también: pause)".
+- The commands that are not on the bar (`paso`, `mas`, `estado`, `registro`, `cerrar`, `ayuda`) stay as typed words. The key `?` shows the help (decision A51).
+
+How the keys coexist with the command line and the live panel (decision A49):
+- The screen keeps the one `PromptSession` of Phase 4, with `patch_stdout(raw=True)` and the live panel in `bottom_toolbar`. The key bar is the last line of the toolbar. Thus the bar is always visible, and the output through `patch_stdout` does not change.
+- A new `KeyBindings` object goes to `session.prompt(key_bindings=...)`. Each bar letter, in lower case and in upper case, has a binding with `eager=True` and the filter `Condition(lambda: get_app().current_buffer.text == "" and not screen.typing)`.
+- Many typed commands start with a bar letter (`pausar`, `dato`, `votar`, `salir`, `step`, `status`). Thus Enter on an empty line, or the key `/`, sets `screen.typing`. The prompt changes to "orden> " for one command, and the filter is false. A leading `/` is removed before `parse_command`. After the command, the screen goes back to key mode.
+- A key handler never reads input. It calls `event.app.exit(result=KeyAction(letter))`. The main loop of `DebateScreen.run` gets the result, asks the questions with the normal `Prompter` outside the prompt, sends the commands, and then calls `session.prompt` again. Thus only one prompt is active at a time.
+- Ctrl+C keeps its path (`KeyboardInterrupt` from `session.prompt`).
+- Prompt text in key mode: "Vuelta <r> de <max> · <estado> · pulsa una letra de la barra (Enter = escribir una orden): ". In typing mode: "orden> ".
+- Options that this plan does not use:
+  - A letter and Enter for each action: the end user must press one more key each time.
+  - A full-screen `prompt_toolkit.Application`: it is a larger change with more risk on Windows consoles.
+  - Function keys or Esc combinations: the end user cannot find them.
+  - Bindings that act in a line with text: they break the typed commands.
+
+Live panel and status (G40, G41), in `ui/render.py` and `debate_screen.show_status`:
+- A row of the panel: "<Nombre> y <Nombre> · han hablado 2 y 3 veces de 5 · <Nombre> cambió de idea: antes a favor (70), ahora en contra (55)".
+- Marks: "⚑ dijo algo que no acepta", "quiere terminar la conversación", "(se resistió a cambiar más)".
+- Header: "Vuelta 2 de 3 · en marcha · espera: <Nombre>".
+- `texts.DEBATE_STATE_ES` maps each record status to Spanish: `running` "en marcha", `paused` "en pausa", `voting` "votando", `completed` "terminado", `closed` "cerrado sin votar", `interrupted` "interrumpido", `failed` "no pudo seguir". `texts.DISCUSSION_STATE_ES`: `pending` "por empezar", `running` "hablando", `ended` "terminada". The engine phase values get a map of the same kind.
+- `estado` and `status` print the detailed tables with the headers "Conversación · Intervenciones · Estado" and "Personaje · Postura actual", and with the Spanish states.
+- Ctrl+C while running: "Pausé. Tu trabajo está guardado. Pulsa P para seguir o S para salir." This completes the Phase 13 row.
+- First line of the screen: "El debate empezó. Usa las letras de la barra de abajo."
+
+CLI: no subcommand change. `debate run` with `--plain` or `--no-input` accepts the Spanish aliases.
+
+Test checklist (fake runtime only, no network). The screen uses the pipe-backed `session_factory` of Phase 4:
+- [ ] "p" on an empty line sends `Pause` with no Enter. "P" does the same.
+- [ ] While paused, "p" sends `Resume`, and the toolbar shows "P Seguir".
+- [ ] "g", then the scripted "2" and a question, sends `Ask(<slug of the second character>, <text>)`. The list shows names only.
+- [ ] "d" and a text send `Fact`. An empty text sends nothing and shows a message.
+- [ ] "v" and "s" send `Vote` and `Resume`. "v" and "n" send nothing.
+- [ ] "s" and "1" send `Quit`. "s" and "2" send `Close` and `Resume`. "s" and "3" send nothing.
+- [ ] Enter on an empty line opens typing mode. "pausar" sends `Pause`, "/votar" sends `Vote`, "pause" sends `Pause`. The letters inside a typed word do not start key actions.
+- [ ] Each Spanish alias gives the same `Command` as its English word (a table test on `parse_command`).
+- [ ] `mas` without arguments asks for the conversation by number and sends `More(<pair>, 2)`.
+- [ ] The last line of the toolbar is the exact bar text (golden at width 100). The default panel contains no `running`, no `R1-P1` and no slug.
+- [ ] `estado` prints the detailed tables with Spanish states.
+- [ ] `--plain`: the aliases work, `preguntar` without a slug asks by number, and no key bar text shows.
+- [ ] Ctrl+C while running sends `Pause` and shows the sentence with the key hint.
+- [ ] The Phase 4 debate screen tests with the English commands pass.
+- [ ] The wording audit v2 of Phase 12 passes on the debate screen.
+
+Exit criteria: the section 4 phase rules pass. A demo debate runs from the start to the vote with only the keys P, D, G, V, S, numbers and "S/N" answers.
+
+Closes: G37, G39, G40, G41 (4 findings).
+- G37: 11.1 proposes the bar "P pausar · S seguir · V pasar a votar · F decir algo a todos · N preguntar a uno · E estado · A ayuda · X salir". 11.4 decides the bar "P Pausar · D Agregar un dato · G Preguntar a un personaje · V Votar ya · S Salir". The words `seguir`, `estado` and `ayuda` stay as typed commands.
+
+### G-finding coverage (Phases 10-15)
+
+Each finding G01-G57 of research.md 11.1 has exactly one phase. No finding needs the web app. The items of research.md 11.3 are not findings of 11.1, and this plan does not implement them.
+
+| ID | Severity | Phase | ID | Severity | Phase | ID | Severity | Phase |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| G01 | High | 10 | G20 | High | 14 | G39 | Medium | 15 |
+| G02 | High | 11 | G21 | High | 14 | G40 | Medium | 15 |
+| G03 | Medium | 10 | G22 | Medium | 13 | G41 | Medium | 15 |
+| G04 | Medium | 11 | G23 | Medium | 12 | G42 | Medium | 12 |
+| G05 | High | 10 | G24 | Medium | 12 | G43 | High | 12 |
+| G06 | Medium | 11 | G25 | Medium | 12 | G44 | Medium | 12 |
+| G07 | Low | 12 | G26 | Medium | 12 | G45 | Medium | 12 |
+| G08 | High | 13 | G27 | Low | 14 | G46 | Medium | 12 |
+| G09 | Medium | 12 | G28 | High | 13 | G47 | Medium | 12 |
+| G10 | Medium | 12 | G29 | Medium | 12 | G48 | Low | 12 |
+| G11 | High | 12 | G30 | High | 11 | G49 | Medium | 13 |
+| G12 | Medium | 12 | G31 | Medium | 12 | G50 | Medium | 13 |
+| G13 | Medium | 12 | G32 | Medium | 13 | G51 | Low | 13 |
+| G14 | Medium | 12 | G33 | Medium | 12 | G52 | High | 12 |
+| G15 | Medium | 12 | G34 | High | 12 | G53 | Medium | 12 |
+| G16 | Medium | 12 | G35 | Medium | 12 | G54 | Medium | 12 |
+| G17 | Medium | 12 | G36 | Medium | 12 | G55 | Low | 10 |
+| G18 | High | 12 | G37 | High | 15 | G56 | Low | 12 |
+| G19 | Medium | 12 | G38 | High | 13 | G57 | Low | 12 |
+
+Totals: Phase 10: 4. Phase 11: 4. Phase 12: 34. Phase 13: 8. Phase 14: 3. Phase 15: 4. Web app (later): 0. The sum is 57. This is the same as the count in research.md 11.1 (15 High, 35 Medium, 7 Low). No finding is missing, and no finding is in two phases.
+
 ---
 
 ## 5. Cross-phase test strategy
@@ -1073,6 +1709,21 @@ Exit criteria: the section 4 phase rules pass. Each template creates a situation
 - Do not write a file or start a runtime when you compare debates.
 - Do not put template text in Python code. Do not add role mechanics to the engine for templates.
 - Do not apply the template gap check (`[[`) to a situation without a `template` field.
+- Do not remove a feature, a command, a flag, a CLI subcommand or a key shortcut when you simplify a screen. Move it behind "Más opciones" or "Opciones avanzadas", or keep it as a hidden alias.
+- Do not show CLI commands, flags, environment variables or English field keys in default TUI text. Also do not show JSON, SDK, PATH, a file name, a slug or an id there. Put the technical text behind "Detalles técnicos" or "Opciones avanzadas".
+- Do not block the app when the model does not respond. Only warn. Do not stop an action that does not need the model.
+- Do not rename CLI subcommands, flags, files, folders, JSON fields, enum values or code identifiers for the on-screen renames. The renames are "Tema de debate", "Personajes" and "Preparación".
+- Do not change the CLI output or the `--plain` error messages for the plain-language layer. Only the argparse group titles (G07) and the replay text (G42) change.
+- Do not change the text of an existing LLM prompt in Phases 10-15. The only new prompt is `HEALTH_CHECK_PROMPT`.
+- Do not store a key, a token or a password in a file of the app, and do not write one to the log.
+- Do not put launch logic in a launcher. Do not let a launcher resolve dependencies (only `uv run --frozen`), download an installer, or change the developer `.venv`.
+- Do not show a time estimate for a model job.
+- Do not ask the user to type a slug or a pair id in the default path.
+- Do not add a separate guided mode or a second UI for the same flow.
+- Do not add length presets to the debate settings.
+- Do not let a key-bar letter act when the command line has text. Do not read input inside a `prompt_toolkit` key handler.
+- Do not change the effect of Ctrl+C on a screen. Change only its message.
+- Do not run `uv`, `opencode`, a launcher script or a real editor in tests. Test the launchers only with static checks.
 
 ---
 
@@ -1113,3 +1764,27 @@ Exit criteria: the section 4 phase rules pass. Each template creates a situation
 | A31 | Template roles | DECIDED (accepted by the human, 2026-12-13). The app does not store the role assignment and does not send it to any prompt. Roles only guide the picker and the propose flow. |
 | A32 | Template default values | DECIDED (accepted by the human, 2026-12-13). The values in the Phase 9 table. |
 | A33 | Template gap marker | DECIDED (accepted by the human, 2026-12-13). `[[texto]]`. The Situación step checks it only for situations with `template` set. |
+| A34 | Owner decisions of research.md 11.4 | DECIDED by the owner (2026-12-13). This plan applies them as written and does not propose them again. The installer person sets up the model access one time, with a setup assistant and "Probar conexión". On a failure the text says "Pide ayuda a quien te lo instaló". The app works on Windows, macOS and Linux with `uv` and three thin launchers. The two Windows-only points (editor, error text) get a fix. The parameters show as word scales, with "Ajustar con números". The screen shows "Tema de debate" and Tema → Personajes → Preparación → Debate → Resultado, and the CLI, files and code keep their names. The live debate has the Spanish key bar. The debate settings have no length presets. The app asks for the private texts one by one. The example characters are in Spanish (DONE). Export stays `.md` only. The start check only warns. There is one guided mode with `m`. No time estimate shows. |
+| A35 | Location of the user settings | DECIDED (accepted by the human, 2026-12-13). `<data_root>/settings.json`, git-ignored with `/settings.json`. Read order: CLI flag > environment variable > file > default. The file holds no secret. Rejected: a per-user folder (`%APPDATA%`, `~/Library/Application Support`, `$XDG_CONFIG_HOME`), because the tests and a portable copy need one data root. |
+| A36 | Model credentials | DECIDED (accepted by the human, 2026-12-13). The assistant runs `opencode auth login`, and `opencode` keeps the credentials in its own store. The app stores only the model id. Rejected: an API key in `settings.json` sent through the injected config, because the app would then hold a secret. |
+| A37 | Environment of the launchers | DECIDED (accepted by the human, 2026-12-13). `UV_PROJECT_ENVIRONMENT=.venv-simulador`. The developer `.venv` and its `pip install -e ".[dev]"` workflow stay. Rejected: one shared `.venv`, because a `uv` sync can remove the packages of the `dev` extra. |
+| A38 | Dependency pins | DECIDED (accepted by the human, 2026-12-13). Commit `uv.lock` and `.python-version` (3.13). Launchers use `uv run --frozen`. `pyproject.toml` keeps its ranges (`opencode-py>=0.8.0,<0.9`). New `[project.scripts] simulador = "src.launch:main"`. |
+| A39 | Installation of `uv` and `opencode` | DECIDED (accepted by the human, 2026-12-13). The installer person installs both tools one time, with `LEEME.txt`. A launcher never downloads or runs an installer. When `uv` is missing, the launcher shows a plain message. Rejected: a launcher that runs the remote `uv` install script, because it runs remote code that the installer person does not see. |
+| A40 | Desktop shortcut (G05) | DECIDED (accepted by the human, 2026-12-13). Phase 10 does not make a shortcut. `LEEME.txt` tells the installer person how to make one by hand. |
+| A41 | Exit code of `launch.main` | DECIDED (accepted by the human, 2026-12-13). With no arguments it returns 0 after a normal exit, after Ctrl+C and after a crash that it showed. A non-zero code from `uv run` then means that `uv` or Python did not start. With arguments it returns the CLI code. |
+| A42 | System editor on macOS and Linux | DECIDED (accepted by the human, 2026-12-13). macOS `open -e` (TextEdit) and Linux `xdg-open`, with a `.txt` temp file. Both return at once, so the app asks for Enter after the user saves. Rejected: a list of desktop editors with their own wait flags, because there is no common flag. |
+| A43 | Start check | DECIDED (accepted by the human, 2026-12-13). One real `one_shot` call per TUI start, in a background thread. No check in demo mode, in `--plain`, without a TTY, in CLI subcommands, or when `start_check` is false. After the check, the state follows the last real model result. |
+| A44 | Automatic start of the setup assistant | DECIDED (accepted by the human, 2026-12-13). It opens by itself only until it is done or skipped. "Saltar" writes `setup_skipped_at`, so the end user does not see it again. It stays available in Ajustes and as `setup`. |
+| A45 | Data folder in Ajustes | DECIDED (accepted by the human, 2026-12-13). The form shows the folder and "Abrir la carpeta", but it does not change it, because `settings.json` is in that folder. `--data-root` and `ARGSIM_HOME` stay in "Opciones avanzadas". |
+| A46 | Form of address in the screen text | DECIDED (accepted by the human, 2026-12-13). All screen text uses tú, the form the app already uses ("¿Cómo empiezas?"). The owner strings in research.md 11.4 were changed from voseo to tú ("Pide ayuda a quien te lo instaló", "¿A quién le preguntas?"). No voseo in any user-facing text. |
+| A47 | Confidence words | DECIDED (accepted by the human, 2026-12-13). Gender-neutral phrases: "con bastante seguridad (70)" in place of "bastante segura (70)", because the app does not know the gender of a character. Five bands of 20 points. |
+| A48 | Word scale ranges | DECIDED (accepted by the human, 2026-12-13). Ranges 0-1, 2-3, 4-6, 7-8, 9-10. Fixed values 0, 3, 5, 7, 10. The words and the end texts of the Phase 14 table. |
+| A49 | Keys and the command line | DECIDED (accepted by the human, 2026-12-13). A key acts at once only on an empty line. Enter on an empty line, or `/`, opens the typed command line for one command. A key handler exits the prompt with a token, and the main loop asks the questions. |
+| A50 | P and S keys | DECIDED (accepted by the human, 2026-12-13). While paused, the bar item reads "P Seguir", and P resumes. S opens a choice with three items: leave, "Cerrar el debate sin votar", go back. |
+| A51 | Commands not on the bar | DECIDED (accepted by the human, 2026-12-13). `paso`, `mas`, `estado`, `registro`, `cerrar` and `ayuda` stay as typed words. The key `?` shows the help. |
+| A52 | Numbers in the hub | DECIDED (accepted by the human, 2026-12-13). At the top level of the hub a number selects a menu item. A topic opens by number inside "Seguir con un tema que ya tengo". A typed slug still opens a topic directly. |
+| A53 | Error translation | DECIDED (accepted by the human, 2026-12-13). `AppError` gets `code`, `details` and `params`. `message_es` does not change, and the CLI prints it. An `InvalidInput` or `Conflict` without a code shows its message only when it passes `is_plain`. Otherwise the TUI shows the generic sentence. |
+| A54 | Export file name in the TUI | DECIDED (accepted by the human, 2026-12-13). The TUI writes a readable name, for example `debate-mi-reunion-2026-12-13-1015.md` (slug of the title, local date and time, a suffix on a collision). The CLI `--export md` keeps `<debate-id>.md`. |
+| A55 | Long wait line | DECIDED (accepted by the human, 2026-12-13). Not in Phases 10-15. A line such as "Está tardando más de lo normal" after a fixed time is not a time estimate, but it needs a limit. The human can add it later. |
+| A56 | Replay text change (G42) | DECIDED (accepted by the human, 2026-12-13). `engine/replay.py` is shared, so the new event text also shows in the CLI `debate replay` and in `--plain`. The golden texts change. |
+| A57 | Workspace text for the TUI | DECIDED (accepted by the human, 2026-12-13). Services keep `label_es` and `reason_es` for the CLI, and add `reason_key`, `reason_params` and `Action.params`. The TUI makes the plain text with the character names. |
