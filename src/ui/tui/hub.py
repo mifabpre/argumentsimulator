@@ -10,45 +10,54 @@ from ...errors import AppError
 from ...services import situations as situation_service
 from ...services.workspace import workspace_status
 from ..input import Cancelled, EndOfInput
+from ..texts import HUB_EMPTY, HUB_TITLE, short_action
 from .context import Context, guarded
+from .names import agent_names
 from .situation_screen import duplicate_situation, start_new_situation
 from .tools import tools_menu
 from .workspace import workspace_screen
 
 HELP = """Cómo funciona
-  Cada situación sigue 5 pasos fijos:
-    1. Situación  escribe el brief y el conocimiento privado de cada agente
-    2. Elenco     genera o elige los personajes (con sus 5 parámetros)
-    3. Briefing   cada agente forma su opinión; tú la revisas
-    4. Debate     discusiones privadas por parejas; tú eres el moderador
-    5. Resultado  votación, repetición y exportación
-  En el espacio de trabajo de una situación verás qué está hecho, qué falta y qué hacer ahora.
-  Ctrl+C sube un nivel y nunca pierde lo ya guardado. Escribe 'b' para volver en cualquier menú."""
+  Cada tema de debate sigue 5 pasos:
+    1. Tema          escribe la descripción y lo que solo sabe cada personaje
+    2. Personajes    crea o elige a quienes participan
+    3. Preparación   cada personaje se forma una idea del tema; tú la miras
+    4. Debate        los personajes hablan de dos en dos, en privado; tú diriges
+    5. Resultado     la votación, volver a ver el debate y guardarlo como documento
+  Al abrir un tema verás qué está hecho, qué falta y qué hacer ahora.
+  Escribe b para volver en cualquier menú. Lo que ya guardaste nunca se pierde."""
 
 
 def _situation_rows(ctx: Context) -> list[tuple[str, str, str]]:
+    """One row per topic: ``(slug, title, status)``. The status is plain words, never an id."""
     rows: list[tuple[str, str, str]] = []
     for situation in situation_service.list_situations():
+        title = situation.title or situation.slug
         try:
             status = workspace_status(situation.slug)
-            summary = f"{status.done_count}/{len(status.steps)} pasos · siguiente: {status.next_action.label_es}"
-        except AppError as exc:
-            summary = f"no se pudo leer: {exc.message_es}"
-        rows.append((situation.slug, situation.title or situation.slug, summary))
+            if status.done_count == len(status.steps) and not status.stale_agents and not status.relations_stale:
+                summary = "todo listo"
+            else:
+                summary = f"te falta: {short_action(status.next_action, agent_names(situation.slug))}"
+        except AppError:
+            summary = "no se pudo leer este tema"
+        rows.append((situation.slug, title, summary))
     return rows
 
 
 def show_start(ctx: Context, rows: list[tuple[str, str, str]]) -> None:
     ctx.demo_banner()
     ctx.health_banner(hub=True)
-    table = Table(title="Situaciones", box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("#", justify="right")
-    table.add_column("Situación")
-    table.add_column("Estado")
+    table = Table(title=HUB_TITLE, box=box.SIMPLE_HEAD, title_justify="left")
+    table.add_column("Nº", justify="right")
+    table.add_column("Tema de debate")
     for index, (_slug, title, summary) in enumerate(rows, start=1):
-        table.add_row(str(index), escape(title), escape(summary))
-    ctx.console.print(table if rows else "Todavía no hay situaciones. Crea una con 'n'.")
-    ctx.menu("Número) abrir · n) nueva situación · d) duplicar una situación · t) herramientas · p) Probar sin inteligencia artificial · h) ayuda · q) salir")
+        table.add_row(str(index), escape(f"{title} · {summary}"))
+    ctx.console.print(table if rows else HUB_EMPTY)
+    ctx.menu(
+        "Escribe el número de un tema para abrirlo · n) empezar un tema nuevo · d) copiar un tema · "
+        "t) herramientas · p) probar sin inteligencia artificial · h) ayuda · q) salir"
+    )
 
 
 def start_demo(ctx: Context) -> None:
@@ -79,12 +88,13 @@ def run_tui(ctx: Context) -> int:
             return 0
         except Cancelled:
             try:
-                if ctx.prompter.confirm("¿Salir de la aplicación?", default=True):
+                if ctx.prompter.confirm("¿Quieres salir del programa?", default=True):
                     return 0
             except Cancelled:
                 return 0
             continue
         lowered = answer.lower()
+        ctx.redirect = ""
         if lowered in ("q", "salir"):
             return 0
         if lowered in ("h", "ayuda"):
@@ -106,4 +116,4 @@ def run_tui(ctx: Context) -> int:
         elif any(slug == answer for slug, _, _ in rows):
             workspace_screen(ctx, answer)
         elif answer:
-            ctx.prompter.warn("Opción no reconocida. Escribe el número de una situación, n, d, t, p, h o q.")
+            ctx.prompter.warn("No entendí esa opción. Escribe el número de un tema, o n, d, t, p, h, q.")

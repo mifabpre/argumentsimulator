@@ -76,3 +76,44 @@ def test_a_debate_cut_short_renders_as_interrumpido(data_root: Path) -> None:
     text = render_view(view_from_events(store.load_events("s", record.debate_id)))
     assert "Estado: interrumpido" in text and "sin resultado" in text
     assert text == render_view(view_from_record(store.load("s", record.debate_id)))
+
+
+def _lines(store: DebateStore, situation: str, debate_id: str) -> list[str]:
+    events = store.load_events(situation, debate_id)
+    names = event_names(events)
+    pairs: dict[str, tuple[str, str]] = {}
+    return [line for line in (describe_event(e, names, pairs) for e in events) if line is not None]
+
+
+def test_the_event_text_names_the_conversation_and_never_shows_its_id(data_root: Path) -> None:
+    store = DebateStore(DataLayout(data_root))
+    situation, debate_id = finished_debate(store)
+    lines = _lines(store, situation, debate_id)
+    text = "\n".join(lines)
+    assert any(line.startswith("Conversación 1 (Ana y ") and "empieza en privado (abre " in line for line in lines)
+    assert any(line.startswith("Conversación 1 (Ana y ") and " · Ana: " in line for line in lines)
+    assert any(line.startswith("Ana se prepara...") for line in lines)
+    for old in ("[R1-P1]", "[R1-P2]", "Preparando a", "R1-P1", "R2-P1"):
+        assert old not in text
+    # Without the pairs the line still names the conversation, only without the names.
+    events = store.load_events(situation, debate_id)
+    started = next(e for e in events if e.type.value == "discussion_started")
+    assert describe_event(started, event_names(events)).startswith("Conversación 1 empieza en privado")
+
+
+def test_the_new_text_of_the_warnings() -> None:
+    from src.domain.events import Event, EventType
+
+    names = {"elena": "Elena", "marcus": "Marcus"}
+
+    def line(kind: EventType, **data: object) -> str | None:
+        return describe_event(Event(seq=1, ts="2026-12-13T10:00:00+00:00", type=kind, data=data), names)
+
+    assert line(EventType.PROTOCOL_WARNING, agent="elena", message="x") == (
+        "Elena respondió en un formato que el programa no entendió. El programa mantuvo su postura anterior."
+    )
+    assert line(EventType.SESSION_FAILED, agent="marcus", reason="x") == (
+        "Marcus no pudo prepararse. Esto casi siempre es un problema de conexión con la IA."
+    )
+    assert line(EventType.STALEMATE_DETECTED, round=2) == "En la vuelta 2 nadie cambió de idea."
+    assert line(EventType.SESSION_PRIMING_STARTED, agent="elena") == "Elena se prepara..."

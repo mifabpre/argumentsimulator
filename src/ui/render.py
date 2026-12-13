@@ -26,9 +26,17 @@ from ..domain.events import Event
 from ..domain.relations import Relation, RelationSet, kind_label
 from ..domain.stance import display_stance
 from ..engine.compare import DebateComparison, FieldDiff, TrajectoryStep, counts_text
-from ..engine.replay import END_REASON_ES, STATUS_ES, describe_event
+from ..engine.replay import END_REASON_ES, STATUS_ES, conversation_label, describe_event
 from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
 from .console import MODERATOR_STYLE, THEME, agent_styles
+from .texts import (
+    STEP_TITLES,
+    action_label,
+    confidence_phrase,
+    detail_text,
+    stance_phrase,
+    step_reason,
+)
 
 STATE_SYMBOL = {"hecho": ("✔", "ok"), "pendiente": ("…", "pending"), "bloqueado": ("✖", "blocked")}
 STATE_PLAIN = {"hecho": "[hecho]", "pendiente": "[pendiente]", "bloqueado": "[bloqueado]"}
@@ -72,35 +80,43 @@ def agent_name_text(name: str, style: str | None) -> Text:
 
 
 def breadcrumb_text(step_key: str, situation: str | None = None) -> Text:
-    """``Paso 3/5 · Briefing`` plus the whole trail, the current step highlighted and the rest dimmed."""
+    """``Paso 3/5 · Preparación`` plus the whole trail, the current step highlighted and the rest dimmed."""
     keys = [key for key, _ in STEP_LABELS]
     position = keys.index(step_key)
     text = Text()
     if situation:
         text.append(f"{situation} · ", style="title")
-    text.append(f"Paso {position + 1}/{len(keys)} · {STEP_LABELS[position][1]}", style="crumb.current")
+    text.append(f"Paso {position + 1}/{len(keys)} · {STEP_TITLES[step_key]}", style="crumb.current")
     text.append("   ")
-    for index, (_key, label) in enumerate(STEP_LABELS):
+    for index, key in enumerate(keys):
         if index:
             text.append(" > ", style="crumb.dim")
-        text.append(label, style="crumb.current" if index == position else "crumb.dim")
+        text.append(STEP_TITLES[key], style="crumb.current" if index == position else "crumb.dim")
     return text
 
 
 # --------------------------------------------------------------------------- workspace
 
 
-def step_lines(step: StepStatus, number: int) -> list[RenderableType]:
-    """The step head plus indented reason/detail lines whose wrapped continuations keep the indent."""
+def step_lines(step: StepStatus, number: int, names: Mapping[str, str] | None = None) -> list[RenderableType]:
+    """The step head plus indented reason/detail lines whose wrapped continuations keep the indent.
+
+    The text is the plain Spanish of ``ui.texts`` (the step titles of the five-step trail); ``names``
+    maps a character slug to the name to show.
+    """
+    names = names or {}
     symbol, style = STATE_SYMBOL[step.state]
     head = Text()
     head.append(f"{number}. ")
     head.append(f"{symbol} {step.state}", style=style)
-    head.append(f"  {step.label_es}", style="bold")
+    head.append(f"  {STEP_TITLES.get(step.key, step.label_es)}", style="bold")
     lines: list[RenderableType] = [head]
-    if step.reason_es:
-        lines.append(Padding(Text(step.reason_es, style="dim"), (0, 0, 0, 5)))
-    for detail in step.details:
+    reason = step_reason(step, names)
+    if reason:
+        lines.append(Padding(Text(reason, style="dim"), (0, 0, 0, 5)))
+    for index, raw in enumerate(step.details):
+        key, params = step.detail_keys[index] if index < len(step.detail_keys) else ("", {})
+        detail = detail_text(key, params, names) or raw
         row = Table.grid(padding=(0, 1))
         row.add_column(width=1, no_wrap=True)
         row.add_column(ratio=1)
@@ -109,37 +125,51 @@ def step_lines(step: StepStatus, number: int) -> list[RenderableType]:
     return lines
 
 
-def workspace_panel(status: WorkspaceStatus) -> RenderableType:
+def workspace_panel(status: WorkspaceStatus, names: Mapping[str, str] | None = None) -> RenderableType:
     """The fixed 5-step pipeline with state, reason and the ONE suggested next action."""
+    names = names or {}
     body: list[RenderableType] = []
     for number, step in enumerate(status.steps, start=1):
-        body.extend(step_lines(step, number))
+        body.extend(step_lines(step, number, names))
     body.append(Text(""))
     next_line = Text()
-    next_line.append("Siguiente paso sugerido: ", style="next")
-    next_line.append(status.next_action.label_es, style="bold")
+    next_line.append("Lo siguiente: ", style="next")
+    next_line.append(action_label(status.next_action, names), style="bold")
     next_line.append("  (Enter)", style="hint")
     body.append(next_line)
     title = f"{status.situation.title or status.situation.slug} · {status.done_count}/{len(status.steps)} pasos"
     return Panel(Group(*body), title=title, title_align="left", box=box.ROUNDED)
 
 
-def persona_table(rows: Iterable[tuple[str, str, str, str]], title: str = "Elenco") -> Table:
-    """Rows of ``(slug, name, archetype, tag)``."""
+def persona_table(
+    rows: Iterable[tuple[str, str, str, str]], title: str = "Tus personajes", show_slug: bool = False
+) -> Table:
+    """Rows of ``(slug, name, who, tag)`` as ``Nº · Nombre · Quién es`` (the internal name only on request)."""
+    items = list(rows)
     table = Table(title=title, box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("Slug", no_wrap=True)
+    table.add_column("Nº", justify="right", no_wrap=True)
+    if show_slug:
+        table.add_column("Slug", no_wrap=True)
     table.add_column("Nombre", no_wrap=True)
-    table.add_column("Arquetipo")
-    table.add_column("Estado")
-    for slug, name, archetype, tag in rows:
-        table.add_row(escape(slug), escape(name), escape(archetype), escape(tag))
+    table.add_column("Quién es")
+    with_state = any(tag for _, _, _, tag in items)
+    if with_state:
+        table.add_column("Estado")
+    for number, (slug, name, who, tag) in enumerate(items, start=1):
+        cells = [str(number)]
+        if show_slug:
+            cells.append(escape(slug))
+        cells += [escape(name), escape(who)]
+        if with_state:
+            cells.append(escape(tag))
+        table.add_row(*cells)
     return table
 
 
 def relations_table(
     relations: RelationSet | Iterable[Relation],
     names: Mapping[str, str],
-    title: str = "Relaciones",
+    title: str = "Cómo se llevan",
 ) -> Table:
     """``Quién · Relación · Con quién · Nota · Origen`` with the agent styles (cast order of ``names``)."""
     items = relations.relations if isinstance(relations, RelationSet) else list(relations)
@@ -168,19 +198,19 @@ def stance_text(stance: str | None, confidence: int | None) -> str:
 
 
 def vote_table(votes: Sequence[Vote], names: Mapping[str, str]) -> Table:
-    table = Table(title="Votos", box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("Agente", no_wrap=True)
+    """How each character voted, in plain words. A vote that failed shows ``No respondió``."""
+    table = Table(title="Cómo votó cada uno", box=box.SIMPLE_HEAD, title_justify="left")
+    table.add_column("Personaje", no_wrap=True)
     table.add_column("Voto")
-    table.add_column("Confianza", justify="right")
-    table.add_column("Nota")
+    table.add_column("Seguridad")
+    table.add_column("Por qué")
     styles = agent_styles(names)
     for vote in votes:
         name = agent_name_text(names.get(vote.agent, vote.agent), styles.get(vote.agent))
         if vote.status != "ok" or vote.choice is None:
-            table.add_row(name, "sin respuesta", "-", "")
+            table.add_row(name, "No respondió", "-", "")
         else:
-            confidence = "-" if vote.confidence is None else str(vote.confidence)
-            table.add_row(name, display_stance(vote.choice), confidence, escape(vote.note))
+            table.add_row(name, stance_phrase(vote.choice), confidence_phrase(vote.confidence), escape(vote.note))
     return table
 
 
@@ -199,24 +229,108 @@ def outcome_lines(outcome: Outcome | None) -> list[str]:
     return lines
 
 
-def record_red_flags(record: DebateRecord) -> list[str]:
+def record_red_flags(record: DebateRecord, plain: bool = False) -> list[str]:
+    """One line per red line crossed. ``plain`` says ``Conversación 1`` instead of the discussion id."""
     names = {slug: persona.name for slug, persona in record.personas.items()}
     lines: list[str] = []
     for turn in record.turns:
         for flag in turn.red_line_flags:
-            where = flag.text or "(número no válido)"
-            lines.append(f"{names.get(turn.agent, turn.agent)} ({turn.discussion_id}): {where}")
+            where = flag.text or ("(no se pudo saber cuál)" if plain else "(número no válido)")
+            place = conversation_label(turn.discussion_id, names, None) if plain else turn.discussion_id
+            lines.append(f"{names.get(turn.agent, turn.agent)} ({place}): {where}")
     return lines
 
 
 # --------------------------------------------------------------------------- compare
 
 
-def _compare_table(title: str) -> Table:
+@dataclass(frozen=True)
+class _CompareWords:
+    """The words of the comparison tables: the technical ones (CLI) or the plain ones (screens)."""
+
+    field_col: str
+    left: str
+    right: str
+    config: str
+    briefing: str
+    override: str
+    relation: str
+    votes: str
+    result: str
+    only_in: str
+    only_title: str
+    no_diff: str
+    same_agents: str
+    agents_none: str
+    no_agent_diff: str
+    status: str
+    official: str
+    counts: str
+    trajectory: str
+    stance_changes: str
+    capped: str
+    red_flags: str
+    friendly: bool = False
+
+
+_TECHNICAL_WORDS = _CompareWords(
+    field_col="Campo", left="Debate A", right="Debate B", config="Configuración", briefing="Briefing",
+    override="Overrides", relation="Relaciones", votes="Votos", result="Resultado", only_in="Solo en",
+    only_title="Agentes que no están en los dos debates", no_diff="sin diferencias.",
+    same_agents="Agentes: los mismos en los dos debates.", agents_none="Ningún agente está en los dos debates.",
+    no_agent_diff="Agentes: sin diferencias.", status="Estado", official="Resultado oficial", counts="Recuento",
+    trajectory="trayectoria", stance_changes="cambios de postura", capped="turnos limitados",
+    red_flags="líneas rojas señaladas",
+)
+_PLAIN_WORDS = _CompareWords(
+    field_col="Qué", left="Primer debate", right="Segundo debate", config="Cómo se configuró",
+    briefing="Qué pensaba cada uno al empezar", override="Opiniones que decidiste tú", relation="Cómo se llevaban",
+    votes="Cómo votaron", result="Resultado", only_in="Solo en", only_title="Personajes que no están en los dos debates",
+    no_diff="no cambia nada.", same_agents="Los personajes son los mismos en los dos debates.",
+    agents_none="Ningún personaje está en los dos debates.", no_agent_diff="Los personajes no cambian.",
+    status="Cómo terminó", official="Resultado", counts="Votos", trajectory="Cómo fue cambiando de idea",
+    stance_changes="Veces que cambió de idea", capped="Veces que se resistió a cambiar más",
+    red_flags="Veces que dijo algo que no acepta", friendly=True,
+)
+
+# Row labels of the comparison in plain words (the technical labels stay in the CLI).
+_PLAIN_PATHS = {
+    "min_turns_per_agent": "Veces que habla cada uno", "min_turns_before_early_end": "Veces que habla antes de poder terminar",
+    "max_rounds": "Vueltas como máximo", "plenary": "Reunión general", "plenary_turns_per_agent": "Veces que habla en la reunión general",
+    "max_parallel_pairs": "Conversaciones a la vez", "persuasibility_base": "Base del cambio de idea",
+    "persuasibility_step": "Paso del cambio de idea", "verbosity_base_chars": "Largo base de las respuestas",
+    "verbosity_step_chars": "Largo extra de las respuestas", "max_consecutive_failures": "Fallos seguidos que se aguantan",
+    "run_id": "Intento", "model": "Inteligencia artificial", "demo": "De prueba",
+    "postura inicial": "Si estaba a favor o en contra al empezar", "confianza inicial": "Seguridad al empezar",
+    "override de postura": "Postura que decidiste", "override de confianza": "Seguridad que decidiste",
+    "override de opinión": "Opinión que decidiste", "persuasibilidad": "Cuánto se deja convencer",
+    "asertividad": "Cómo defiende su idea", "verbosidad": "Cuánto habla", "emocionalidad": "Razón o sentimiento",
+    "estilo argumental": "Cómo convence", "líneas rojas": "Lo que no acepta",
+}
+_PLAIN_TRAJECTORY = {"inicial": "al empezar", "pleno": "reunión general", "voto": "voto"}
+_RED_FLAG = re.compile(r"^R\d+-P(?P<n>\d+): línea roja[^·]*(?: · (?P<text>.*))?$")
+
+
+def _plain_path(path: str, words: _CompareWords) -> str:
+    if not words.friendly:
+        return path
+    if path in _PLAIN_PATHS:
+        return _PLAIN_PATHS[path]
+    return path[:1].upper() + path[1:]
+
+
+def _plain_value(value: str, words: _CompareWords) -> str:
+    """A cell value in plain words (``sin fijar`` is a decision the AI takes)."""
+    if words.friendly and value == "sin fijar":
+        return "lo decide la IA"
+    return value
+
+
+def _compare_table(title: str, words: _CompareWords = _TECHNICAL_WORDS) -> Table:
     table = Table(title=title, box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("Campo")
-    table.add_column("Debate A")
-    table.add_column("Debate B")
+    table.add_column(words.field_col)
+    table.add_column(words.left)
+    table.add_column(words.right)
     return table
 
 
@@ -235,16 +349,21 @@ def _compare_row(
     return True
 
 
-def _diff_label(row: FieldDiff, names: Mapping[str, str], styles: Mapping[str, str]) -> Text:
+def _diff_label(
+    row: FieldDiff, names: Mapping[str, str], styles: Mapping[str, str], words: _CompareWords = _TECHNICAL_WORDS
+) -> Text:
+    path = _plain_path(row.path, words)
     if not row.agent:
-        return Text(row.path)
+        return Text(path)
     text = agent_name_text(names.get(row.agent, row.agent), styles.get(row.agent))
-    text.append(f" · {row.path}")
+    text.append(f" · {path}")
     return text
 
 
-def _agent_label(agent: str, names: Mapping[str, str], styles: Mapping[str, str], path: str) -> Text:
-    return _diff_label(FieldDiff(path, "", "", agent), names, styles)
+def _agent_label(
+    agent: str, names: Mapping[str, str], styles: Mapping[str, str], path: str, words: _CompareWords = _TECHNICAL_WORDS
+) -> Text:
+    return _diff_label(FieldDiff(path, "", "", agent), names, styles, words)
 
 
 def _section(
@@ -253,14 +372,50 @@ def _section(
     names: Mapping[str, str],
     styles: Mapping[str, str],
     show_all: bool,
+    words: _CompareWords = _TECHNICAL_WORDS,
 ) -> list[RenderableType]:
-    table = _compare_table(title)
-    added = sum(_compare_row(table, _diff_label(row, names, styles), row.left, row.right, show_all) for row in rows)
-    return [table] if added else [Text(f"{title}: sin diferencias.", style="hint")]
+    table = _compare_table(title, words)
+    added = sum(
+        _compare_row(
+            table, _diff_label(row, names, styles, words), _plain_value(row.left, words), _plain_value(row.right, words),
+            show_all, row.differs,
+        )
+        for row in rows
+    )
+    return [table] if added else [Text(f"{title}: {words.no_diff}", style="hint")]
 
 
-def _trajectory_text(steps: Sequence[TrajectoryStep]) -> str:
-    return " → ".join(step.labelled for step in steps) if steps else "sin datos"
+def _trajectory_text(steps: Sequence[TrajectoryStep], words: _CompareWords = _TECHNICAL_WORDS) -> str:
+    if not steps:
+        return "sin datos"
+    if not words.friendly:
+        return " → ".join(step.labelled for step in steps)
+    parts = []
+    for step in steps:
+        label = _PLAIN_TRAJECTORY.get(step.label) or (
+            f"vuelta {step.label[1:]}" if step.label.startswith("R") and step.label[1:].isdigit() else step.label
+        )
+        if step.stance is None:
+            parts.append(f"{label}: " + ("sin respuesta" if step.label == "voto" else "sin postura"))
+        else:
+            parts.append(f"{label}: {stance_phrase(step.stance)} ({'-' if step.confidence is None else step.confidence})")
+    return " → ".join(parts)
+
+
+def _plain_red_flags(lines: Sequence[str], words: _CompareWords) -> str:
+    if not lines:
+        return "ninguna"
+    if not words.friendly:
+        return "\n".join(lines)
+    plain: list[str] = []
+    for line in lines:
+        match = _RED_FLAG.match(line)
+        if match is None:
+            plain.append(line)
+            continue
+        text = match.group("text")
+        plain.append(f"Conversación {match.group('n')}" + (f": {text}" if text else ""))
+    return "\n".join(plain)
 
 
 def _names_text(slugs: Sequence[str], names: Mapping[str, str], styles: Mapping[str, str]) -> Text:
@@ -273,77 +428,95 @@ def _names_text(slugs: Sequence[str], names: Mapping[str, str], styles: Mapping[
 
 
 def comparison_tables(
-    comparison: DebateComparison, styles: Mapping[str, str], show_all: bool = False
+    comparison: DebateComparison,
+    styles: Mapping[str, str],
+    show_all: bool = False,
+    friendly: bool = False,
+    labels: tuple[str, str] | None = None,
 ) -> list[RenderableType]:
     """The comparison as ``Campo · Debate A · Debate B`` tables. Only rows that differ unless ``show_all``.
 
-    ``styles`` maps slug -> agent style (the cast order of debate A, see ``agent_styles``).
+    ``styles`` maps slug -> agent style (the cast order of debate A, see ``agent_styles``). ``friendly`` uses the
+    plain words of the screens (no ids, no seed) and ``labels`` names each debate by its date; the CLI keeps the
+    technical words.
     """
     c = comparison
     names = c.names
-    out: list[RenderableType] = [
-        Text(f"Debate A: {c.left_id}  ({STATUS_ES.get(c.status_left, c.status_left)})"),
-        Text(f"Debate B: {c.right_id}  ({STATUS_ES.get(c.status_right, c.status_right)})"),
-        Text(f"Semilla (solo informativo): A {c.seed[0]} · B {c.seed[1]}", style="hint"),
-        Text(""),
-    ]
-    out += _section("Configuración", [*c.config_diffs, *(c.config_same if show_all else [])], names, styles, show_all)
+    w = _PLAIN_WORDS if friendly else _TECHNICAL_WORDS
+    if friendly:
+        first, second = labels or ("", "")
+        out: list[RenderableType] = [
+            Text(f"{w.left}: {first}".rstrip(": ")),
+            Text(f"{w.right}: {second}".rstrip(": ")),
+            Text(""),
+        ]
+    else:
+        out = [
+            Text(f"Debate A: {c.left_id}  ({STATUS_ES.get(c.status_left, c.status_left)})"),
+            Text(f"Debate B: {c.right_id}  ({STATUS_ES.get(c.status_right, c.status_right)})"),
+            Text(f"Semilla (solo informativo): A {c.seed[0]} · B {c.seed[1]}", style="hint"),
+            Text(""),
+        ]
+    out += _section(w.config, [*c.config_diffs, *(c.config_same if show_all else [])], names, styles, show_all, w)
 
     if c.agents_only_left or c.agents_only_right:
-        table = Table(title="Agentes que no están en los dos debates", box=box.SIMPLE_HEAD, title_justify="left")
-        table.add_column("Solo en")
-        table.add_column("Agentes")
+        table = Table(title=w.only_title, box=box.SIMPLE_HEAD, title_justify="left")
+        table.add_column(w.only_in)
+        table.add_column("Personajes" if friendly else "Agentes")
         if c.agents_only_left:
-            table.add_row("Debate A", _names_text(c.agents_only_left, names, styles))
+            table.add_row(w.left, _names_text(c.agents_only_left, names, styles))
         if c.agents_only_right:
-            table.add_row("Debate B", _names_text(c.agents_only_right, names, styles))
+            table.add_row(w.right, _names_text(c.agents_only_right, names, styles))
         out.append(table)
     elif show_all:
-        out.append(Text("Agentes: los mismos en los dos debates.", style="hint"))
+        out.append(Text(w.same_agents, style="hint"))
 
-    out += _section("Briefing", [*c.briefing_diffs, *(c.briefing_same if show_all else [])], names, styles, show_all)
-    out += _section("Overrides", [*c.override_diffs, *(c.override_same if show_all else [])], names, styles, show_all)
+    out += _section(w.briefing, [*c.briefing_diffs, *(c.briefing_same if show_all else [])], names, styles, show_all, w)
+    out += _section(w.override, [*c.override_diffs, *(c.override_same if show_all else [])], names, styles, show_all, w)
     if c.relation_diffs or c.relation_same:
-        out += _section("Relaciones", [*c.relation_diffs, *(c.relation_same if show_all else [])], names, styles, show_all)
+        out += _section(w.relation, [*c.relation_diffs, *(c.relation_same if show_all else [])], names, styles, show_all, w)
 
-    result = _compare_table("Resultado")
+    result = _compare_table(w.result, w)
     left_o, right_o = c.outcome_left, c.outcome_right
     added = _compare_row(
-        result, "Estado", STATUS_ES.get(c.status_left, c.status_left), STATUS_ES.get(c.status_right, c.status_right), show_all
+        result, w.status, STATUS_ES.get(c.status_left, c.status_left), STATUS_ES.get(c.status_right, c.status_right), show_all
     )
-    added |= _compare_row(result, "Resultado oficial", left_o.label, right_o.label, show_all)
-    added |= _compare_row(result, "Recuento", counts_text(left_o.counts), counts_text(right_o.counts), show_all)
-    added |= _compare_row(
-        result, "Ponderado (solo informativo)", counts_text(left_o.weighted), counts_text(right_o.weighted), show_all
-    )
-    out.append(result if added else Text("Resultado: sin diferencias.", style="hint"))
-    out += _section("Votos", c.votes, names, styles, show_all)
+    added |= _compare_row(result, w.official, left_o.label, right_o.label, show_all)
+    added |= _compare_row(result, w.counts, counts_text(left_o.counts), counts_text(right_o.counts), show_all)
+    if not friendly:
+        added |= _compare_row(
+            result, "Ponderado (solo informativo)", counts_text(left_o.weighted), counts_text(right_o.weighted), show_all
+        )
+    out.append(result if added else Text(f"{w.result}: {w.no_diff}", style="hint"))
+    out += _section(w.votes, c.votes, names, styles, show_all, w)
 
     agent_tables = 0
     for agent in c.agents:
-        table = _compare_table("")
-        label = functools.partial(_agent_label, agent.agent, names, styles)
+        table = _compare_table("", w)
+        label = functools.partial(_agent_label, agent.agent, names, styles, words=w)
         for row in [*agent.param_diffs, *(agent.param_same if show_all else [])]:
             _compare_row(table, label(row.path), row.left, row.right, show_all)
         _compare_row(
-            table, label("trayectoria"), _trajectory_text(agent.trajectory_left), _trajectory_text(agent.trajectory_right), show_all
+            table, label(w.trajectory), _trajectory_text(agent.trajectory_left, w),
+            _trajectory_text(agent.trajectory_right, w), show_all,
         )
         _compare_row(
-            table, label("cambios de postura"), str(agent.stance_changes[0]), str(agent.stance_changes[1]), show_all
+            table, label(w.stance_changes), str(agent.stance_changes[0]), str(agent.stance_changes[1]), show_all
         )
-        _compare_row(table, label("turnos limitados"), str(agent.capped_turns[0]), str(agent.capped_turns[1]), show_all)
-        flags_left = "\n".join(agent.red_flags_left) or "ninguna"
-        flags_right = "\n".join(agent.red_flags_right) or "ninguna"
-        _compare_row(table, label("líneas rojas señaladas"), flags_left, flags_right, show_all)
+        _compare_row(table, label(w.capped), str(agent.capped_turns[0]), str(agent.capped_turns[1]), show_all)
+        _compare_row(
+            table, label(w.red_flags), _plain_red_flags(agent.red_flags_left, w),
+            _plain_red_flags(agent.red_flags_right, w), show_all,
+        )
         if table.row_count:
             table.title = None
             out.append(Text(""))
             out.append(table)
             agent_tables += 1
     if c.agents and not agent_tables:
-        out.append(Text("Agentes: sin diferencias.", style="hint"))
+        out.append(Text(w.no_agent_diff, style="hint"))
     if not c.agents:
-        out.append(Text("Ningún agente está en los dos debates.", style="warn"))
+        out.append(Text(w.agents_none, style="warn"))
     return out
 
 
@@ -381,6 +554,7 @@ class DebateView:
         self.demo = False
         self.outcome_label: str | None = None
         self.log: deque[str] = deque(maxlen=log_size)
+        self.pairs: dict[str, tuple[str, str]] = {}
         self._lock = threading.Lock()
 
     # -- folding
@@ -477,7 +651,7 @@ class DebateView:
         elif kind in ("debate_completed", "debate_closed", "debate_interrupted"):
             self.state = "terminado"
             self.finished = True
-        line = describe_event(event, self.names)
+        line = describe_event(event, self.names, self.pairs)
         if line is not None:
             self.log.extend(part for part in line.strip("\n").splitlines() if part.strip())
 
@@ -520,7 +694,7 @@ class DebateView:
 def pair_table(view: DebateView) -> Table:
     table = Table(box=box.SIMPLE_HEAD, expand=True)
     table.add_column("#", justify="right", no_wrap=True)
-    table.add_column("Agentes")
+    table.add_column("Personajes")
     table.add_column("Turnos", no_wrap=True)
     table.add_column("Estado")
     table.add_column("Último movimiento")

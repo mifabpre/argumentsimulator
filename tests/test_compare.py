@@ -300,8 +300,10 @@ def test_compare_from_the_resultado_step_with_scripted_input(played: DataLayout,
     result_screen(ctx, "s")
     text = screen_text(ctx)
     assert "Comparar con otro debate" in text
-    assert f"Debate A: {ID_B}" in text and f"Debate B: {ID_A}" in text
-    assert "max_rounds" in text and "plenary" in text  # the second one only after 't'
+    assert "Primer debate:" in text and "Segundo debate:" in text
+    assert ID_A not in text and ID_B not in text  # a debate is named by its date, never by its id
+    assert "Vueltas como máximo" in text and "Reunión general" in text  # the second one only after 't'
+    assert "max_rounds" not in text and "plenary" not in text and "Semilla" not in text
     other = [p for p in reader.prompts if p.startswith(">")]
     assert len(other) == 7
     assert tree_digest(data_root) == before
@@ -313,7 +315,7 @@ def test_compare_from_herramientas(played: DataLayout) -> None:
     tools_menu(ctx)
     text = screen_text(ctx)
     assert "Comparar dos debates" in text
-    assert "Debate A:" in text and "Configuración" in text
+    assert "Primer debate:" in text and "Cómo se configuró" in text
 
 
 def test_the_second_list_excludes_the_first_debate_and_legacy(stored: DataLayout) -> None:
@@ -322,8 +324,9 @@ def test_the_second_list_excludes_the_first_debate_and_legacy(stored: DataLayout
 
     compare_flow(ctx)
     text = screen_text(ctx)
-    second_menu = text.split("Debate B", 1)[1]
-    assert ID_B in second_menu and ID_A not in second_menu.split("Comparación")[0]
+    second_menu = text.split("Elige el segundo debate", 1)[1]
+    assert "1) " in second_menu and "2) " not in second_menu.split("b) Volver")[0]  # only the other debate
+    assert ID_A not in text and ID_B not in text
     assert "s_20250101" not in text
 
 
@@ -335,7 +338,7 @@ def test_a_situation_with_one_debate_cannot_be_compared(data_root: Path) -> None
 
     ctx, _ = make_ctx(["s"])
     compare_flow(ctx)
-    assert "al menos dos debates" in screen_text(ctx)
+    assert "Para comparar necesitas al menos dos debates de este tema." in screen_text(ctx)
 
 
 def test_cli_compare_prints_plain_text_and_all_adds_rows(played: DataLayout, capsys: pytest.CaptureFixture[str]) -> None:

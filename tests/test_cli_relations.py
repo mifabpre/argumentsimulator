@@ -123,11 +123,11 @@ def test_the_saved_record_replays_with_a_relations_table_and_the_result_screen_s
     ctx, _ = make_ctx(["t"])
     replay_screen(ctx, debate_id, "s")
     text = screen_text(ctx)
-    assert "Relaciones de este debate" in text and "desconfía de" in text and "NOTA-SECRETA" in text
+    assert "Cómo se llevaban en este debate" in text and "desconfía de" in text and "NOTA-SECRETA" in text
 
     ctx, _ = make_ctx([])
     show_result(ctx, "s", debate_id)
-    assert "Relaciones de este debate" in screen_text(ctx)
+    assert "Cómo se llevaban en este debate" in screen_text(ctx)
 
 
 def test_a_record_without_relations_shows_no_relations_table(make_v2: Any, data_root: Path) -> None:

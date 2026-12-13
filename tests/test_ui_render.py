@@ -46,7 +46,7 @@ def test_the_panel_has_one_row_per_pair_with_turns_state_and_last_move() -> None
     text = render(debate_panel(view))
     assert "Ronda 1/1 · estado: en marcha" in text
     rows = [line for line in text.splitlines() if "│" in line and ("Ana" in line or "Carla" in line)]
-    pairs = {row for row in rows if " y " in row}
+    pairs = {row for row in rows if " y " in row and " de 3" in row}  # the table rows, not the log lines
     assert len(pairs) == 2  # 4 agents -> 2 pairs in the round
     assert "Último movimiento" in text and "Turnos" in text and "Estado" in text
     assert "(sin cambio)" in text
@@ -108,7 +108,8 @@ def test_vote_table_and_outcome_lines() -> None:
         Vote(agent="beto", status="failed"),
     ]
     text = render(vote_table(votes, {"ana": "Ana", "beto": "Beto"}))
-    assert "Ana" in text and "a favor" in text and "sin respuesta" in text
+    assert "Ana" in text and "a favor" in text and "No respondió" in text and "sin respuesta" not in text
+    assert "(80)" in text
     outcome = Outcome(label="empate", counts={"a favor": 1, "en contra": 1}, weighted={"a favor": 80, "en contra": 70})
     lines = outcome_lines(outcome)
     assert lines[0].startswith("Resultado oficial: empate")
@@ -202,12 +203,12 @@ def test_menu_text_highlights_the_keys_only() -> None:
 def test_breadcrumb_text_names_the_step_and_marks_the_current_one() -> None:
     from src.ui.render import breadcrumb_text
 
-    text = breadcrumb_text("briefing", "Mi situación")
-    assert text.plain.startswith("Mi situación · Paso 3/5 · Briefing")
-    assert "Situación > Elenco > Briefing > Debate > Resultado" in text.plain
+    text = breadcrumb_text("briefing", "Mi tema")
+    assert text.plain.startswith("Mi tema · Paso 3/5 · Preparación")
+    assert "Tema > Personajes > Preparación > Debate > Resultado" in text.plain
     current = [text.plain[s.start : s.end] for s in text.spans if s.style == "crumb.current"]
-    assert current == ["Paso 3/5 · Briefing", "Briefing"]
-    assert "Paso 1/5 · Situación" in breadcrumb_text("situacion").plain
+    assert current == ["Paso 3/5 · Preparación", "Preparación"]
+    assert "Paso 1/5 · Tema" in breadcrumb_text("situacion").plain
 
 
 def test_plain_console_has_no_ansi_escapes_for_the_new_styles() -> None:

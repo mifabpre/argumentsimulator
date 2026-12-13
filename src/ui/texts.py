@@ -1,0 +1,477 @@
+"""The plain Spanish text of the TUI.
+
+Screens take their words from here (research.md 11.2 with the 11.4 decisions). The CLI and
+``--plain`` keep their own exact messages. Nothing in this module shows a slug, an id, a file
+name, a CLI command or an English key; those live behind "Detalles técnicos" and "Ver más detalles".
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, tzinfo
+from types import SimpleNamespace
+from typing import Any
+
+# --------------------------------------------------------------------------- the terms (11.2)
+
+# Each entry is ``(plain term, one line to show on first use)``. The rows that 11.4 changes use the
+# decided term: "Tema de debate" for situación, "Preparación" for briefing.
+TERMS: dict[str, tuple[str, str]] = {
+    "situacion": ("Tema de debate", "Es el asunto que quieres simular, por ejemplo una reunión de vecinos."),
+    "brief": ("Descripción del tema", "Aquí cuentas qué pasa. Todos los personajes lo saben."),
+    "privado": ("Lo que solo sabe", "Un secreto o un dato que los demás no conocen. Es opcional."),
+    "agente": ("Personaje", "Cada personaje es alguien que participa en el debate."),
+    "cast": ("Tus personajes", "Todas las personas que has creado. Puedes usarlas en varios temas."),
+    "arquetipo": ("Tipo de persona", "Una frase corta que dice cómo es, por ejemplo 'jefa cansada'."),
+    "parametros": ("Cómo es su carácter", "Cinco rasgos que cambian cómo discute."),
+    "persuasibilidad": ("Cuánto se deja convencer", "Si es alto, cambia de idea con facilidad."),
+    "asertividad": ("Cómo defiende su idea", "Si es alto, habla con firmeza. Si es bajo, es más conciliadora."),
+    "verbosidad": ("Cuánto habla", "Si es alto, da respuestas largas."),
+    "emocionalidad": ("Razón o sentimiento", "Si es alto, usa más los sentimientos que los datos."),
+    "estilo": ("Cómo convence", "Con lógica, con ejemplos de su vida, citando a quien sabe, o con valores."),
+    "linea_roja": ("Lo que no acepta", "Si alguien lo cruza, el programa te avisa."),
+    "briefing": ("Lo que piensa al empezar", "Antes del debate, cada personaje se forma una idea sobre el tema."),
+    "generar_briefings": (
+        "Hacer que la IA piense su punto de partida",
+        "La IA escribe qué piensa cada uno. Tarda unos minutos.",
+    ),
+    "override": ("Decidir yo lo que piensa", "Lo que tú decidas se respeta. Lo demás lo decide la IA."),
+    "postura": ("Si está a favor, en contra o no se decide", "Su posición ante el tema."),
+    "confianza": ("Qué tan segura está", "0 es nada segura. 100 es totalmente segura."),
+    "revisado": ("Ya lo miré", "Mira el resultado de la IA y confirma que te gusta."),
+    "origen": ("Quién puso este dato", "Lo decidiste tú, lo pensó la IA, lo cambiaste tú, o es el valor inicial."),
+    "relacion": ("Cómo se llevan", "Opcional. Por ejemplo, 'Ana desconfía de Luis'."),
+    "run": ("Intento", "Cada vez que preparas a los personajes empieza un intento nuevo. Los anteriores se guardan."),
+    "rerun": (
+        "Empezar de nuevo con los cambios",
+        "Los personajes vuelven a pensar con lo último que cambiaste. Tu trabajo anterior se guarda.",
+    ),
+    "snapshot": ("Copia de cuando empezó", "Una foto de los personajes en ese momento."),
+    "debate": ("Debate", "Los personajes hablan de dos en dos, en privado. Tú diriges."),
+    "moderador": ("Tú, que diriges", "Tú decides cuándo parar, preguntar o votar."),
+    "ronda": ("Vuelta", "Una vuelta en la que todos hablan con alguien."),
+    "turno": ("Intervención", "Cada vez que un personaje habla."),
+    "pareja": ("Conversación de dos", "Dos personajes hablan a solas."),
+    "pleno": ("Reunión general", "Al final, todos oyen todo lo dicho antes de votar."),
+    "quiere_terminar": ("Quiere dejar de hablar", "Un personaje cree que ya dijo todo."),
+    "limitado": ("Se resistió a cambiar más", "Quería cambiar mucho, pero su carácter no se lo permitió."),
+    "quorum": ("No votaron suficientes", "Hacen falta votos de al menos la mitad para decidir."),
+    "ponderado": ("Recuento según seguridad", "Cuenta más a quien está más seguro. Solo es informativo."),
+    "comandos": ("Órdenes", "Escribe una palabra y pulsa Enter."),
+    "fact": ("Dato para todos", "Algo que todos los personajes oyen."),
+    "ask": ("Pregunta privada", "Solo la oye un personaje."),
+    "replay": ("Volver a ver el debate", "Mira lo que pasó, sin gastar tiempo de la IA."),
+    "export": ("Guardar como documento", "Crea un archivo que puedes abrir y mandar."),
+    "plantilla": ("Modelo de tema", "Un punto de partida: reunión, negociación o juicio."),
+    "duplicar": ("Hacer una copia", "Copia para probar cambios sin tocar la original."),
+    "migrar": ("Arreglar datos de una versión anterior", "Lo hace el programa. No se borra nada."),
+    "modelo": ("La inteligencia artificial (IA)", "El programa que escribe las respuestas."),
+    "demo": ("Prueba con respuestas inventadas", "No usa una IA real. Sirve para aprender."),
+    "fin": ("Terminé", "Escribe .fin solo, en una línea, cuando termines."),
+}
+
+# Words that must not show in default text (G56): the plain word is "personaje".
+BANNED_WORDS: tuple[str, ...] = ("agente", "participante", "elenco")
+
+STEP_TITLES: dict[str, str] = {
+    "situacion": "Tema",
+    "cast": "Personajes",
+    "briefing": "Preparación",
+    "debate": "Debate",
+    "resultado": "Resultado",
+}
+
+# --------------------------------------------------------------------------- shared lines
+
+ASK_THE_INSTALLER = "Pide ayuda a quien te lo instaló."
+INTERRUPTED_LINE = "Interrumpido. Lo que ya estaba guardado se conserva."
+NOTHING_CHANGED = "No se cambió nada."
+PROGRESS_CALM_LINE = "Cada respuesta suele tardar menos de un minuto. No cierres la ventana."
+
+HUB_TITLE = "Temas de debate"
+HUB_EMPTY = "Todavía no tienes temas de debate. Escribe n para empezar uno."
+PERSONAS_EMPTY = "Todavía no tienes personajes. ¿Quieres que la IA cree algunos?"
+PICK_PERSONAS_HELP = "Marca quién participa. Escribe los números, por ejemplo 1, 3."
+ADVANCED_NAMES_LABEL = "Opciones avanzadas (escribir un nombre interno)"
+
+PRIVATE_INTRO = (
+    "Ahora puedes escribir lo que solo sabe cada personaje: un secreto o un dato que los demás no conocen. "
+    "El programa lo pide para cada uno, porque así cada personaje llega al debate con algo propio."
+)
+TEMPLATE_BRIEF_INTRO = (
+    "Verás un texto con partes entre [[ ]]. Cambia cada parte por tu información. Borra los corchetes."
+)
+TEMPLATE_GAPS_REASON = "La descripción todavía tiene partes entre [[ ]] para completar."
+TEMPLATE_AT_LEAST_TWO = "Necesitas al menos 2 personajes."
+
+NOTEPAD_LINE = (
+    "Se abrirá el Bloc de notas. Escribe tu texto. Cuando termines, pulsa Archivo > Guardar "
+    "y cierra la ventana. Después vuelve aquí."
+)
+EDITOR_HEADER_LINE = "Escribe debajo de esta línea"
+EDITOR_CLOSED_NO_SAVE = "El editor se cerró sin guardar. No se cambió nada."
+EDITOR_FAST_RETURN_QUESTION = "¿Terminaste?"
+EDITOR_NO_CHANGE_QUESTION = "No cambiaste el texto. ¿Dejarlo como estaba?"
+
+BLOCK_INSTRUCTIONS = "Escribe tu texto. Cuando termines, escribe .fin en una línea nueva y pulsa Enter."
+ASK_LINE_HINT = "(Enter vacío para cancelar. No se guarda nada si cancelas.)"
+CONFIRM_RETRY = "No entendí. Escribe S para sí o N para no."
+
+GENERATE_DONE = "Listo. Mira cada personaje y confirma que te gusta. Pulsa Enter para empezar."
+INTERVIEW_INTRO = "Pregúntale lo que quieras para ver cómo responde. Esto no es un debate y no se guarda."
+
+RERUN_QUESTION = (
+    "Empezar de nuevo con los cambios. Los personajes volverán a pensar su punto de partida con lo último "
+    "que cambiaste. Tus textos y tus decisiones se conservan. Los debates anteriores se conservan. "
+    "Lo que editaste a mano en la Preparación se pierde. ¿Seguir?"
+)
+RELATIONS_NOTE_PROMPT = (
+    "Si quieres, añade una nota corta (Enter para dejarla vacía. Escribe - para borrar la nota que hay)."
+)
+RELATIONS_WARNING = (
+    "Para que el próximo debate use este cambio, tendrás que empezar de nuevo la Preparación. ¿Seguir?"
+)
+
+JOB_INTERRUPTED = (
+    "Paraste la preparación. Lo que ya estaba hecho está guardado. Para seguir, abre el tema y pulsa Enter."
+)
+LIVE_PANEL_UNAVAILABLE = (
+    "Esta ventana no puede mostrar el panel del debate. El debate sigue en modo texto. Todo se guarda igual."
+)
+
+HIDDEN_DEMO_TAG = "(de prueba)"
+LEGACY_TAG = "(guardado con una versión anterior)"
+
+# --------------------------------------------------------------------------- is_plain
+
+_FORBIDDEN_SUBSTRINGS = (".json", "opencode", "python", "slug", "identificador", "json", "sdk")
+_FORBIDDEN_PATTERNS = (
+    re.compile(r"\b(?:situation|cast|briefing|override|relation|migrate|transcript)\s+\S", re.IGNORECASE),
+    re.compile(r"\bmigrate\b", re.IGNORECASE),
+    re.compile(r"\bdebate\s+(?:run|rerun|list|replay|compare)\b", re.IGNORECASE),
+    re.compile(r"(?<![\w-])--[A-Za-z]"),
+    re.compile(r"\bPATH\b"),
+    re.compile(r"\bpip\b", re.IGNORECASE),
+)
+
+
+def is_plain(text: str) -> bool:
+    """False when ``text`` holds a token that never shows in default text (CLI, flag, JSON, SDK, PATH, slug...)."""
+    lowered = text.lower()
+    if any(token in lowered for token in _FORBIDDEN_SUBSTRINGS):
+        return False
+    return not any(pattern.search(text) for pattern in _FORBIDDEN_PATTERNS)
+
+
+# --------------------------------------------------------------------------- words for values
+
+_STANCE_PHRASES = {"a favor": "a favor", "en contra": "en contra", "abstencion": "no se decide"}
+
+
+def stance_phrase(stance: str | None) -> str:
+    """``a favor``, ``en contra`` or ``no se decide`` (the stored value ``abstencion``)."""
+    if stance is None:
+        return "sin postura"
+    return _STANCE_PHRASES.get(stance, stance)
+
+
+def confidence_phrase(value: int | None) -> str:
+    """The word scale of a 0-100 confidence, with the number in brackets (decision A47)."""
+    if value is None:
+        return "sin dato"
+    if value <= 20:
+        words = "con muy poca seguridad"
+    elif value <= 40:
+        words = "con poca seguridad"
+    elif value <= 60:
+        words = "con seguridad media"
+    elif value <= 80:
+        words = "con bastante seguridad"
+    else:
+        words = "con mucha seguridad"
+    return f"{words} ({value})"
+
+
+# --------------------------------------------------------------------------- outcome (G44)
+
+
+def outcome_sentence(outcome: Any, agent_count: int = 0) -> str:
+    """One plain sentence for an outcome (``None`` or a label-less outcome: the debate never voted)."""
+    label = getattr(outcome, "label", None)
+    if outcome is None or label is None:
+        return "El debate se cortó antes de votar."
+    counts: Mapping[str, int] = dict(getattr(outcome, "counts", {}) or {})
+    if label in ("a favor", "en contra"):
+        total = agent_count or sum(counts.values())
+        return f"Resultado: la mayoría votó {label.upper()} ({counts.get(label, 0)} de {total})."
+    if label == "empate":
+        return "Hubo empate."
+    if label == "sin quorum":
+        return "No votaron suficientes personas para decidir."
+    if label == "cerrado":
+        return "El debate se cerró sin votar."
+    return f"Resultado: {label}."
+
+
+# --------------------------------------------------------------------------- dates (G43)
+
+_MONTHS = (
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+)
+
+
+def spanish_datetime(iso_utc: str, tz: tzinfo | None = None) -> str:
+    """``13 de diciembre, 10:15`` from an ISO UTC time. ``tz`` None means the local time zone."""
+    try:
+        moment = datetime.fromisoformat(iso_utc.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    local = moment.astimezone(tz) if tz is not None else moment.astimezone()
+    return f"{local.day} de {_MONTHS[local.month - 1]}, {local.hour:02d}:{local.minute:02d}"
+
+
+def _status_words(status_es: str, outcome: str) -> str:
+    if status_es == "interrumpido":
+        return "se cortó antes de votar"
+    if status_es == "cerrado":
+        return "se cerró sin votar"
+    if status_es == "fallido":
+        return "no terminó"
+    if outcome in ("a favor", "en contra", "empate", "sin quorum"):
+        return "terminó con votación"
+    return "terminó"
+
+
+def result_words(summary: Any) -> str:
+    """The result of a saved debate in words (counts only when they are known)."""
+    outcome = summary.outcome
+    counts: Mapping[str, int] = getattr(summary, "counts", {}) or {}
+    total = getattr(summary, "agent_count", 0) or sum(counts.values())
+    if outcome in ("a favor", "en contra"):
+        return f"{outcome} ({counts.get(outcome, 0)} de {total})" if total else outcome
+    if outcome == "empate":
+        return "empate"
+    if outcome == "sin quorum":
+        return "no votaron suficientes"
+    return ""
+
+
+def debate_choice_label(summary: Any, topic_title: str = "", tz: tzinfo | None = None) -> str:
+    """``13 de diciembre, 10:15 · terminó con votación · a favor (2 de 3)``. Never the id (G43)."""
+    parts: list[str] = []
+    if topic_title:
+        parts.append(topic_title)
+    parts.append(spanish_datetime(summary.created_at, tz) or "fecha desconocida")
+    if getattr(summary, "legacy", False):
+        parts.append(LEGACY_TAG)
+    else:
+        parts.append(_status_words(summary.status_es, summary.outcome))
+        result = result_words(summary)
+        if result:
+            parts.append(result)
+    label = " · ".join(parts)
+    if getattr(summary, "demo", False):
+        label += f" {HIDDEN_DEMO_TAG}"
+    return label
+
+
+# --------------------------------------------------------------------------- workspace (R-TXT-1)
+
+
+def display_name(slug: str, names: Mapping[str, str] | None = None) -> str:
+    """The name to show for a character: the known name, else the slug with spaces and a capital letter."""
+    if names and slug in names:
+        return names[slug]
+    text = slug.replace("-", " ").replace("_", " ").strip()
+    return text[:1].upper() + text[1:]
+
+
+def _names_list(agents: Sequence[str], names: Mapping[str, str]) -> str:
+    return ", ".join(display_name(agent, names) for agent in agents)
+
+
+def step_reason(step: Any, names: Mapping[str, str]) -> str:
+    """The plain reason of a step from its ``reason_key`` and ``reason_params``. Falls back to the CLI text."""
+    key = getattr(step, "reason_key", "")
+    params: Mapping[str, Any] = getattr(step, "reason_params", {}) or {}
+    problems = params.get("problems")
+    if problems is not None:
+        sentence = _problem_sentence if getattr(step, "key", "") == "situacion" else _briefing_problem_sentence
+        return " ".join(text for text in (sentence(problem, names) for problem in problems) if text)
+    who = _names_list(list(params.get("agents", [])), names)
+    demo = " (de prueba)" if params.get("demo") else ""
+    texts: dict[str, str] = {
+        "situacion_ready": "La descripción, los personajes y lo que solo sabe cada uno están listos.",
+        "cast_ready": "Todos los personajes del tema están creados.",
+        "cast_blocked": "Primero elige quién participa.",
+        "cast_missing": f"Falta crear a: {who}.",
+        "briefing_ready": "Ya miraste lo que piensa cada personaje al empezar.",
+        "briefing_blocked": "Primero completa los personajes.",
+        "briefing_none": "Todavía no se preparó a los personajes.",
+        "debate_ready": "Listo para empezar.",
+        "debate_done": f"El debate terminó.{demo}",
+        "debate_blocked_no_briefings": "Todavía no se preparó a los personajes.",
+        "debate_blocked_failed": "Falta preparar a algunos personajes.",
+        "debate_blocked_cast_changed": (
+            "Cambiaste quién participa después de la última preparación. Empieza de nuevo con los cambios."
+        ),
+        "resultado_none": "Todavía no hay un debate terminado."
+        + (" Hay un debate que se cortó: puedes verlo o empezar de nuevo." if params.get("interrupted") else ""),
+        "resultado_no_outcome": "El debate no tiene resultado.",
+    }
+    if key == "resultado_done":
+        outcome = SimpleNamespace(label=params.get("label"), counts=params.get("counts", {}))
+        return outcome_sentence(outcome, int(params.get("agent_count", 0))) + demo
+    return texts.get(key) or getattr(step, "reason_es", "")
+
+
+def detail_text(key: str, params: Mapping[str, Any], names: Mapping[str, str]) -> str | None:
+    """The plain text of one extra line of a step (``None``: no plain text, show the CLI text)."""
+    who = _names_list(list(params.get("agents", [])), names)
+    if key == "params_unreviewed":
+        return f"Falta que mires a {who}."
+    if key == "stale":
+        return f"Cambiaste a {who} después de la última preparación. Empieza de nuevo para que el debate lo tenga en cuenta."
+    if key == "relations_stale":
+        return (
+            "Cambiaste cómo se llevan los personajes después de la última preparación. "
+            "Empieza de nuevo para que el debate lo tenga en cuenta."
+        )
+    if key == "unreviewed_before_debate":
+        return f"Todavía no miraste lo que piensa cada uno al empezar ({params.get('count', 0)})."
+    if key == "interrupted":
+        return "Hay un debate que se cortó. Puedes verlo o empezar de nuevo."
+    return None
+
+
+def _problem_sentence(problem: Mapping[str, Any], names: Mapping[str, str]) -> str:
+    kind = problem.get("key")
+    agents = problem.get("agents", [])
+    if kind == "brief_missing":
+        return "Falta escribir la descripción del tema."
+    if kind == "template_gaps":
+        return TEMPLATE_GAPS_REASON
+    if kind == "few_agents":
+        return "Faltan personajes: necesitas al menos 2."
+    if kind == "private_missing":
+        return f"Falta escribir lo que solo sabe: {_names_list(agents, names)}."
+    return ""
+
+
+def _think(agents: Sequence[str], names: Mapping[str, str]) -> str:
+    """``piensa Ana`` or ``piensan Ana, Beto`` for a list of characters."""
+    return ("piensa " if len(agents) <= 1 else "piensan ") + _names_list(agents, names)
+
+
+def _briefing_problem_sentence(problem: Mapping[str, Any], names: Mapping[str, str]) -> str:
+    kind = problem.get("key")
+    agents = problem.get("agents", [])
+    who = _names_list(agents, names)
+    if kind == "failed":
+        return f"No se pudo preparar a: {who}."
+    if kind == "cast_changed_new":
+        return f"Cambiaste quién participa (nuevos: {who}). Empieza de nuevo con los cambios."
+    if kind == "missing":
+        return f"Falta preparar a: {who}."
+    if kind == "cast_changed_removed":
+        return f"Cambiaste quién participa (ya no están: {who}). Empieza de nuevo con los cambios."
+    if kind == "unreviewed_stale":
+        return f"Falta mirar lo que {_think(agents, names)} (hazlo después de empezar de nuevo)."
+    if kind == "unreviewed":
+        return f"Falta mirar lo que {_think(agents, names)}."
+    return ""
+
+
+def action_label(action: Any, names: Mapping[str, str]) -> str:
+    """The plain label of a suggested action, built from its key and ``params``."""
+    key = getattr(action, "key", "")
+    params: Mapping[str, Any] = getattr(action, "params", {}) or {}
+    agents = list(params.get("agents", []))
+    who = _names_list(agents, names)
+    if key == "write_brief":
+        return "Rellenar las partes entre [[ ]] de la descripción" if params.get("gaps") else "Escribir la descripción del tema"
+    if key == "add_agents":
+        return "Elegir quién participa (mínimo 2 personajes)"
+    if key == "write_private":
+        return f"Escribir lo que solo sabe {_names_list(agents[:1], names)}"
+    if key == "create_personas":
+        return f"Crear los personajes que faltan: {who}"
+    if key == "build_briefings":
+        return "Hacer que la IA piense el punto de partida de cada personaje"
+    if key == "retry_briefings":
+        return f"Intentar otra vez con: {who}"
+    if key == "build_missing":
+        return f"Preparar a los que faltan: {who}"
+    if key == "rerun":
+        return "Empezar de nuevo con los cambios"
+    if key == "review_briefings":
+        return f"Mirar lo que piensa cada uno ({params.get('count', len(agents))})"
+    if key == "start_debate":
+        return "Empezar el debate"
+    if key == "view_result":
+        return "Ver el resultado"
+    return getattr(action, "label_es", "")
+
+
+def short_action(action: Any, names: Mapping[str, str]) -> str:
+    """The action as a short 'te falta' phrase for the hub list (G09)."""
+    key = getattr(action, "key", "")
+    params: Mapping[str, Any] = getattr(action, "params", {}) or {}
+    agents = list(params.get("agents", []))
+    if key == "write_private":
+        return f"escribir lo que solo sabe {_names_list(agents[:1], names)}"
+    if key == "write_brief":
+        return "escribir la descripción del tema"
+    if key == "add_agents":
+        return "elegir quién participa"
+    if key == "create_personas":
+        return "crear los personajes"
+    if key in ("build_briefings", "build_missing", "retry_briefings"):
+        return "preparar a los personajes"
+    if key == "rerun":
+        return "empezar de nuevo con los cambios"
+    if key == "review_briefings":
+        return "mirar lo que piensa cada uno"
+    if key == "start_debate":
+        return "empezar el debate"
+    if key == "view_result":
+        return "ver el resultado"
+    return action_label(action, names).lower()
+
+
+# --------------------------------------------------------------------------- debate settings (G34)
+
+SETTINGS_QUESTIONS: dict[str, tuple[str, str]] = {
+    "min_turns_per_agent": (
+        "¿Cuántas veces habla como mínimo cada personaje en cada conversación de dos?",
+        "Cada conversación dura por lo menos este número de intervenciones de cada uno.",
+    ),
+    "max_rounds": (
+        "¿Cuántas vueltas como máximo?",
+        "En cada vuelta, cada personaje habla a solas con otro. Después de la última vuelta se vota.",
+    ),
+    "plenary": (
+        "¿Hacer una reunión general antes de votar?",
+        "Al final, todos oyen todo lo dicho antes de votar.",
+    ),
+    "min_turns_before_early_end": (
+        "¿Cuántas veces debe hablar cada uno antes de poder terminar antes de tiempo?",
+        "Si los dos quieren dejar de hablar, la conversación termina antes, pero nunca antes de este número.",
+    ),
+    "max_parallel_pairs": (
+        "¿Cuántas conversaciones a la vez?",
+        "Todavía no disponible: las conversaciones van de una en una.",
+    ),
+}
+
+
+def settings_summary(min_turns: int, max_rounds: int, plenary: bool) -> list[str]:
+    """The words after the form: how many times each one talks, how many rounds, the general meeting."""
+    lines = [f"Cada persona hablará {min_turns} veces. Habrá hasta {max_rounds} vueltas. Al final se vota."]
+    if plenary:
+        lines.append("Antes, habrá una reunión general.")
+    return lines

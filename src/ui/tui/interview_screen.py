@@ -14,37 +14,39 @@ from rich.table import Table
 from rich.text import Text
 
 from ...domain.interview import InterviewAnswer, InterviewContext
-from ...domain.persona import ALL_PARAMS, ARGUMENT_STYLE_ES, PARAM_LABELS_ES, Persona
+from ...domain.persona import ALL_PARAMS, ARGUMENT_STYLE_ES, Persona
 from ...errors import AppError, InvalidInput
 from ...services import interview as interview_service
 from ...services import situations as situation_service
+from .. import texts
 from ..console import agent_style
 from ..input import Cancelled
+from .cast_screen import FIELD_LABELS, REVIEW_FIELDS, _edit_one_field, field_from_answer
 from .context import Context
 
 MAX_QUESTIONS = interview_service.MAX_QUESTIONS
 
-BANNER = "Entrevista de prueba: no cuenta como debate y no se guarda salvo que lo pidas."
+BANNER = texts.INTERVIEW_INTRO
 
 
 def _answer_panel(number: int, answer: InterviewAnswer, persona: Persona) -> Panel:
     body = Text()
     if answer.status == "ok":
         body.append(answer.answer)
-        body.append(f"\n\nLongitud: {answer.length} / {answer.max_chars} caracteres", style="hint")
+        body.append(f"\n\nRespuesta de {answer.length} letras (máximo {answer.max_chars})", style="hint")
         flag = answer.red_line
         if flag is not None:
             body.append("\n")
             if flag.index >= 1:
-                body.append(f"⚑ línea roja {flag.index}: {flag.text}", style="warn")
+                body.append(f"⚑ Dijo algo que no acepta: {flag.text}", style="warn")
             else:
-                body.append("⚑ línea roja (número no válido)", style="warn")
+                body.append("⚑ Dijo algo que no acepta", style="warn")
             if flag.explanation:
                 body.append(f"\n  {flag.explanation}", style="hint")
         for warning in answer.warnings:
             body.append(f"\n! {warning}", style="hint")
     else:
-        body.append(f"Sin respuesta: {answer.error}", style="err")
+        body.append("No respondió.", style="err")
     title = Text(f"Pregunta {number}: ")
     title.append(answer.question)
     return Panel(
@@ -58,17 +60,17 @@ def _answer_panel(number: int, answer: InterviewAnswer, persona: Persona) -> Pan
 
 
 def _draft_table(persona: Persona) -> Table:
-    table = Table(title=Text(f"Personaje '{persona.slug}' (borrador actual)"), box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("Parámetro", no_wrap=True)
+    table = Table(title=Text(f"{persona.name} (como está ahora)"), box=box.SIMPLE_HEAD, title_justify="left")
+    table.add_column("Rasgo", no_wrap=True)
     table.add_column("Valor")
     data = persona.model_dump(mode="json")
     for name in ALL_PARAMS:
         shown = ARGUMENT_STYLE_ES[persona.argument_style] if name == "argument_style" else data[name]
-        table.add_row(Text(PARAM_LABELS_ES[name]), Text(str(shown)))
+        table.add_row(Text(FIELD_LABELS[name].split(" (")[0]), Text(str(shown)))
     for index, line in enumerate(persona.red_lines, start=1):
-        table.add_row(Text(f"Línea roja {index}"), Text(line))
+        table.add_row(Text(f"No acepta {index}"), Text(line))
     if not persona.red_lines:
-        table.add_row(Text("Líneas rojas"), Text("(ninguna)"))
+        table.add_row(Text("Lo que no acepta"), Text("(nada)"))
     return table
 
 
@@ -87,7 +89,7 @@ def _ask_questions(ctx: Context) -> list[str]:
     questions: list[str] = []
     for number in range(1, MAX_QUESTIONS + 1):
         question = ctx.prompter.ask_line(
-            f"Pregunta {number} de {MAX_QUESTIONS} (Enter vacío = terminar)", required=False
+            f"Pregunta {number} de {MAX_QUESTIONS} (Enter vacío para terminar)", required=False
         )
         if not question:
             break
@@ -105,13 +107,13 @@ def _offer_context(ctx: Context, slug: str, situation_slug: str | None) -> Inter
     except AppError:
         return None
     if not ctx.prompter.confirm(
-        "¿Darle el contexto de la situación (brief, su texto privado y su briefing)?", default=False
+        "¿Quieres que conozca el tema y sus secretos?", default=False
     ):
         return None
     try:
         return interview_service.build_context(situation_slug, slug)
-    except AppError as exc:
-        ctx.prompter.warn(f"No se pudo cargar el contexto: {exc.message_es}. La entrevista sigue sin él.")
+    except AppError:
+        ctx.prompter.warn("No pude cargar el tema. Las preguntas siguen sin él.")
         return None
 
 
@@ -136,8 +138,6 @@ def _ask(
 
 def interview_screen(ctx: Context, draft: dict[str, Any], situation_slug: str | None = None) -> dict[str, Any]:
     """Interview a persona draft. Returns the draft, possibly edited. It never saves it."""
-    from .cast_screen import FIELD_LABELS, REVIEW_FIELDS, _edit_one_field
-
     draft = dict(draft)
     ctx.say(BANNER)
     try:
@@ -160,24 +160,27 @@ def interview_screen(ctx: Context, draft: dict[str, Any], situation_slug: str | 
                 except AppError as exc:
                     ctx.error(exc)
             choice = ctx.prompter.choose(
-                "Entrevista de prueba",
+                "Preguntas de prueba",
                 [
-                    ("editar", "e) Editar un campo"),
+                    ("editar", "e) Cambiar un dato del personaje"),
                     ("repetir", "r) Repetir las mismas preguntas"),
-                    ("nuevas", "n) Nuevas preguntas"),
-                    ("guardar", "g) Guardar registro"),
+                    ("nuevas", "n) Hacer preguntas nuevas"),
+                    ("guardar", "g) Guardar esta conversación de prueba"),
                 ],
             )
             if choice == "editar":
+                for number, field_name in enumerate(REVIEW_FIELDS, start=1):
+                    ctx.say(f"  {number}) {FIELD_LABELS[field_name]}")
                 try:
-                    name = ctx.prompter.ask_line("Campo a editar (su nombre)", completions=REVIEW_FIELDS).lower()
+                    answer = ctx.prompter.ask_line("Escribe el número de lo que quieres cambiar")
                 except Cancelled:
                     continue
-                if name not in REVIEW_FIELDS:
-                    ctx.prompter.warn(f"Campo desconocido: '{name}'. Campos: {', '.join(REVIEW_FIELDS)}.")
+                name = field_from_answer(answer)
+                if name is None:
+                    ctx.prompter.warn("No entendí esa opción. Escribe el número de lo que quieres cambiar.")
                     continue
                 draft = _edit_one_field(ctx, draft, name)
-                ctx.say(f"Campo '{name}' ({FIELD_LABELS[name]}) actualizado en el borrador. Usa r o n para preguntar de nuevo.")
+                ctx.say("Cambié el dato. Usa r o n para hacer las preguntas otra vez.")
                 _show_draft_only(ctx, draft)
             elif choice == "repetir":
                 answers = _ask(ctx, draft, questions, context)
@@ -193,13 +196,13 @@ def interview_screen(ctx: Context, draft: dict[str, Any], situation_slug: str | 
                     ctx.prompter.warn("Todavía no hay respuestas que guardar.")
                     continue
                 try:
-                    path = interview_service.save_log(draft, answers, context)
+                    interview_service.save_log(draft, answers, context)
                 except AppError as exc:
                     ctx.error(exc)
                     continue
-                ctx.say(f"Registro guardado en {path}")
+                ctx.say("Guardé esta conversación de prueba.")
     except (Cancelled, KeyboardInterrupt):
-        ctx.say("Entrevista terminada. El personaje no se guardó.")
+        ctx.say("Terminaron las preguntas de prueba. El personaje no se guardó.")
         return draft
 
 

@@ -1,13 +1,16 @@
-"""Step 5 (Resultado): outcome, votes, weighted tally and the saved debates of a situation."""
+"""Step 5 (Resultado): what the debate decided, who voted what, and the saved debates of a topic."""
 
 from __future__ import annotations
 
 from rich.text import Text
 
+from ...config import load_config
 from ...errors import AppError, NotFound
 from ...services import debates as debate_service
 from ...services._common import resolve_layout
 from ...storage.debates import DebateStore
+from ...storage.paths import DataLayout
+from .. import texts
 from ..input import Cancelled
 from ..render import (
     name_styles_for,
@@ -30,23 +33,43 @@ def show_result(ctx: Context, situation: str, ref: str) -> None:
         ctx.error(exc)
         return
     names = {slug: persona.name for slug, persona in record.personas.items()}
-    ctx.say(f"Debate {record.debate_id} · ejecución {record.run_id} · modelo {record.model}" + ("  [MODO DEMO]" if record.demo or record.model == "demo" else ""))
+    demo = record.demo or record.model == "demo"
+    when = texts.spanish_datetime(record.created_at) or "fecha desconocida"
+    ctx.say(f"Debate del {when}" + (f" {texts.HIDDEN_DEMO_TAG}" if demo else ""))
     if record.relations:
-        ctx.console.print(relations_table(record.relations, names, title="Relaciones de este debate"))
+        ctx.console.print(relations_table(record.relations, names, title="Cómo se llevaban en este debate"))
     if record.votes:
         ctx.console.print(vote_table(record.votes, names))
-    for line in outcome_lines(record.outcome):
-        ctx.say(line)
-    flags = record_red_flags(record)
+    ctx.say(texts.outcome_sentence(record.outcome, len(record.personas)))
+    flags = record_red_flags(record, plain=True)
     if flags:
-        ctx.say("Líneas rojas señaladas:")
+        ctx.say("Dijeron algo que no aceptan:")
         styles = name_styles_for(names)
         for line in flags:
             ctx.console.print(Text("  ⚑ ").append_text(styled_log_line(line, styles)))
 
 
+def show_details(ctx: Context, situation: str, ref: str) -> None:
+    """"Ver más detalles": the weighted tally, the attempt, the model and the number of the debate."""
+    store = DebateStore(resolve_layout())
+    try:
+        record = store.load(situation, ref)
+    except NotFound as exc:
+        ctx.error(exc)
+        return
+    lines = outcome_lines(record.outcome)
+    ctx.say(lines[0])
+    for line in lines[1:]:
+        ctx.say(line)
+    ctx.say(f"Intento: {record.run_id}")
+    ctx.say(f"Inteligencia artificial: {record.model}")
+    ctx.say(f"Número del debate: {record.debate_id}")
+    ctx.say(f"Semilla (solo informativo): {record.config.seed}")
+    ctx.say(f"Registro: {DataLayout(load_config().data_root).logs_dir / 'argsim.log'}")
+
+
 def result_screen(ctx: Context, slug: str) -> None:
-    """Pick a debate of this situation (all runs) and look at its result, replay or export."""
+    """Pick a debate of this topic (all attempts) and look at its result, replay or document."""
     while True:
         ctx.breadcrumb(slug, "resultado")
         try:
@@ -55,21 +78,22 @@ def result_screen(ctx: Context, slug: str) -> None:
             ctx.error(exc)
             return
         if not summaries:
-            ctx.say("Esta situación todavía no tiene debates guardados.")
+            ctx.say("Este tema todavía no tiene debates guardados.")
             return
-        options = [
-            (s.ref, f"{s.ref}  {s.status_es} · {s.outcome}" + ("  (formato antiguo)" if s.legacy else "") + ("  [DEMO]" if s.demo else ""))
-            for s in reversed(summaries)
-        ]
+        options = [(s.ref, texts.debate_choice_label(s)) for s in reversed(summaries)]
         try:
-            ref = ctx.prompter.choose("Paso 5 · Resultado: elige un debate", options, default=options[0][0])
+            ref = ctx.prompter.choose("Paso 5 · Resultado. ¿Qué debate quieres ver?", options, default=options[0][0])
             summary = next(s for s in summaries if s.ref == ref)
             if not summary.legacy:
                 show_result(ctx, slug, ref)
-            actions = [("replay", "v) Ver repetición"), ("export", "x) Exportar markdown")]
+            actions = [("replay", "v) Volver a ver el debate"), ("export", "x) Guardar el debate como documento")]
             if not summary.legacy:
                 actions.append(("compare", "c) Comparar con otro debate"))
-            action = ctx.prompter.choose("¿Qué haces con este debate?", actions)
+                actions.append(("details", "d) Ver más detalles"))
+            action = ctx.prompter.choose("¿Qué quieres hacer con este debate?", actions)
+            while action == "details":
+                show_details(ctx, slug, ref)
+                action = ctx.prompter.choose("¿Qué quieres hacer con este debate?", actions)
         except Cancelled:
             return
         if action == "compare":

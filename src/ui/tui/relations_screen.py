@@ -1,4 +1,4 @@
-"""Step 3 (Briefing), option ``l``: directed relations between the agents of a situation."""
+"""Step 3 (Preparación), option ``l``: how the characters of a topic get on with each other."""
 
 from __future__ import annotations
 
@@ -12,13 +12,14 @@ from ...domain.relations import (
 )
 from ...services import relations as relation_service
 from ...services import situations as situation_service
+from .. import texts
 from ..input import Cancelled
 from ..render import relations_table
 from .briefing_review import agent_names
 from .context import Context, guarded
 
 KIND_OPTIONS = [(kind.value, label) for kind, label in RELATION_KIND_ES.items()]
-NOTE_PROMPT = f"Nota (opcional, máximo {MAX_NOTE_CHARS} caracteres; Enter = sin nota)"
+NOTE_PROMPT = texts.RELATIONS_NOTE_PROMPT
 
 
 class _Confirmation:
@@ -33,7 +34,7 @@ class _Confirmation:
         if self.done:
             return True
         if situation_service.get(self.slug).current_run_id is not None and not self.ctx.prompter.confirm(
-            "Cambiar relaciones obliga a re-ejecutar para que el debate las use. ¿Continuar?"
+            texts.RELATIONS_WARNING
         ):
             return False
         self.done = True
@@ -48,10 +49,10 @@ def _show(ctx: Context, slug: str, names: dict[str, str]) -> list[Relation]:
     if active:
         ctx.console.print(relations_table(active, {a: names.get(a, a) for a in agents}))
     else:
-        ctx.say("Esta situación no tiene relaciones (son opcionales).")
+        ctx.say("Todavía no pusiste cómo se llevan los personajes (es opcional).")
     inactive = len(stored.relations) - len(active)
     if inactive:
-        ctx.say(f"{inactive} relación(es) con agentes que ya no están se conservan en disco, inactivas.")
+        ctx.say(f"{inactive} relación(es) con personajes que ya no participan se guardan, pero no se usan.")
     return active
 
 
@@ -63,7 +64,7 @@ def _relation_label(relation: Relation, names: dict[str, str]) -> str:
 
 def _pick_relation(ctx: Context, active: list[Relation], names: dict[str, str], title: str) -> Relation:
     if not active:
-        ctx.say("No hay relaciones que elegir.")
+        ctx.say("Todavía no hay nada que elegir.")
         raise Cancelled
     options = [(f"{r.source}>{r.target}", _relation_label(r, names)) for r in active]
     key = ctx.prompter.choose(title, options)
@@ -73,7 +74,7 @@ def _pick_relation(ctx: Context, active: list[Relation], names: dict[str, str], 
 def _ask_note(ctx: Context, current: str = "") -> str:
     """A note of at most ``MAX_NOTE_CHARS``. Enter keeps ``current``; ``-`` clears it."""
     while True:
-        suffix = f" (actual: {current})" if current else ""
+        suffix = f" (ahora dice: {current})" if current else ""
         answer = ctx.prompter.read(f"{NOTE_PROMPT}{suffix}: ").strip()
         if not answer:
             return current
@@ -81,12 +82,12 @@ def _ask_note(ctx: Context, current: str = "") -> str:
             return ""
         if len(answer) <= MAX_NOTE_CHARS:
             return answer
-        ctx.prompter.warn(f"La nota tiene {len(answer)} caracteres; el máximo es {MAX_NOTE_CHARS}.")
+        ctx.prompter.warn(f"La nota tiene {len(answer)} letras; el máximo es {MAX_NOTE_CHARS}.")
 
 
 def _add(ctx: Context, slug: str, names: dict[str, str], gate: _Confirmation) -> None:
     agents = situation_service.get(slug).agents
-    source = ctx.prompter.choose("¿Quién tiene la relación?", [(a, names.get(a, a)) for a in agents])
+    source = ctx.prompter.choose("¿Quién siente algo hacia otro?", [(a, names.get(a, a)) for a in agents])
     target = ctx.prompter.choose(
         f"¿Hacia quién? ({names.get(source, source)} …)",
         [(a, names.get(a, a)) for a in agents if a != source],
@@ -95,22 +96,24 @@ def _add(ctx: Context, slug: str, names: dict[str, str], gate: _Confirmation) ->
     note = _ask_note(ctx)
     existing = relation_service.get_relations(slug).between(source, target)
     if existing is not None and not ctx.prompter.confirm(
-        f"Ya existe: {_relation_label(existing, names)}. ¿Reemplazarla?"
+        f"Ya hay una: {_relation_label(existing, names)}. ¿Quieres reemplazarla?"
     ):
         ctx.say("No se cambió nada.")
         return
     if not gate.ok():
         return
     relation_service.set_relation(slug, source, target, kind, note)
-    ctx.say("Relación guardada.")
+    ctx.say("Guardado.")
     if kind in SYMMETRIC_KINDS and relation_service.get_relations(slug).between(target, source) is None:
-        if ctx.prompter.confirm("¿Crear también la relación inversa?"):
+        if ctx.prompter.confirm(
+            f"¿Pongo lo mismo al revés, de {names.get(target, target)} hacia {names.get(source, source)}?"
+        ):
             relation_service.set_relation(slug, target, source, kind, note)
-            ctx.say("Relación inversa guardada.")
+            ctx.say("Guardado también al revés.")
 
 
 def _edit(ctx: Context, slug: str, names: dict[str, str], active: list[Relation], gate: _Confirmation) -> None:
-    relation = _pick_relation(ctx, active, names, "¿Qué relación editas?")
+    relation = _pick_relation(ctx, active, names, "¿Cuál quieres cambiar?")
     kind = RelationKind(
         ctx.prompter.choose(
             f"Relación de {names.get(relation.source, relation.source)} con {names.get(relation.target, relation.target)}",
@@ -122,11 +125,11 @@ def _edit(ctx: Context, slug: str, names: dict[str, str], active: list[Relation]
     if not gate.ok():
         return
     relation_service.set_relation(slug, relation.source, relation.target, kind, note)
-    ctx.say("Relación guardada.")
+    ctx.say("Guardado.")
 
 
 def _remove(ctx: Context, slug: str, names: dict[str, str], active: list[Relation], gate: _Confirmation) -> None:
-    relation = _pick_relation(ctx, active, names, "¿Qué relación quitas?")
+    relation = _pick_relation(ctx, active, names, "¿Cuál quieres quitar?")
     if not ctx.prompter.confirm(f"¿Quitar «{_relation_label(relation, names)}»?"):
         return
     if not gate.ok():
@@ -143,11 +146,11 @@ def _review_proposals(
     for number, proposal in enumerate(proposals, start=1):
         current = proposal
         while True:
-            ctx.say(f"Propuesta {number} de {len(proposals)}")
+            ctx.say(f"Idea {number} de {len(proposals)}")
             ctx.console.print(relations_table([current], {a: names.get(a, a) for a in situation_service.get(slug).agents}))
             choice = ctx.prompter.choose(
-                "¿Qué haces con esta propuesta?",
-                [("accept", "s) Aceptar"), ("discard", "n) Descartar"), ("edit", "e) Editar")],
+                "¿Qué haces con esta idea?",
+                [("accept", "s) Aceptarla"), ("discard", "n) Descartarla"), ("edit", "e) Cambiarla")],
                 allow_back=False,
             )
             if choice == "discard":
@@ -166,27 +169,30 @@ def _review_proposals(
                 saved += 1
                 ctx.say("Aceptada y guardada.")
             else:
-                ctx.say("Ese par ya tiene una relación fijada por ti: no se cambió.")
+                ctx.say("Esa pareja ya tiene algo que pusiste tú: no se cambió.")
             break
-    ctx.say(f"Propuestas aceptadas: {saved} de {len(proposals)}.")
+    ctx.say(f"Ideas aceptadas: {saved} de {len(proposals)}.")
 
 
 def _propose(ctx: Context, slug: str, names: dict[str, str], gate: _Confirmation) -> None:
     if not ctx.require_model("propose relations"):
         return
-    ctx.say("La IA verá el brief y el nombre, arquetipo y valores de cada personaje. No verá ningún texto privado.")
-    progress = ctx.progress({"relaciones": "Las relaciones"}, verb="se están proponiendo")
+    ctx.say(
+        "La IA verá la descripción del tema y el nombre, el tipo de persona y los valores de cada personaje. "
+        "No verá lo que solo sabe cada uno."
+    )
+    progress = ctx.progress({"relaciones": "La IA"}, verb="está pensando cómo se llevan")
     try:
         with ctx.runtime() as runtime, progress:
             progress(1, 1, "relaciones", "start")
             proposals, warnings = relation_service.propose_relations(slug, runtime)
     except KeyboardInterrupt:
-        ctx.say("Interrumpido. No se guardó nada.")
+        ctx.say("Paraste el trabajo de la IA. No se guardó nada.")
         return
     for warning in warnings:
         ctx.prompter.warn(warning)
     if not proposals:
-        ctx.say("La IA no propuso ninguna relación nueva.")
+        ctx.say("La IA no propuso nada nuevo.")
         return
     _review_proposals(ctx, slug, names, proposals, gate)
 
@@ -200,12 +206,12 @@ def relations_screen(ctx: Context, slug: str) -> None:
         active = _show(ctx, slug, names)
         try:
             choice = ctx.prompter.choose(
-                "Relaciones entre personajes (opcional)",
+                "Cómo se llevan entre ellos (opcional)",
                 [
                     ("add", "a) Añadir"),
-                    ("edit", "e) Editar"),
+                    ("edit", "e) Cambiar"),
                     ("remove", "x) Quitar"),
-                    ("propose", "p) Proponer con IA"),
+                    ("propose", "p) Que la IA proponga"),
                 ],
             )
         except Cancelled:

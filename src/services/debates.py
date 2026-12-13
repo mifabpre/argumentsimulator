@@ -94,7 +94,9 @@ def prepare_debate(
     if removed:
         raise InvalidInput(
             f"El cast cambió desde la ejecución actual (retirados: {', '.join(removed)}). "
-            f"Re-ejecuta con 'briefing build --situation {slug} --new-run'."
+            f"Re-ejecuta con 'briefing build --situation {slug} --new-run'.",
+            code="cast_changed",
+            params={"agents": removed, "slug": slug},
         )
 
     config_data = situation.debate_defaults.model_dump()
@@ -165,6 +167,8 @@ class DebateSummary:
     created_at: str
     legacy: bool = False
     demo: bool = False
+    counts: dict[str, int] = field(default_factory=dict)  # the vote counts, for "a favor (2 de 3)"
+    agent_count: int = 0
 
 
 _STATUS_LABEL = {
@@ -195,6 +199,8 @@ def list_debates(situation: str | None = None, layout: DataLayout | None = None)
                     record.debate_id, slug, _STATUS_LABEL.get(record.status, record.status), label,
                     record.created_at,
                     demo=record.demo or record.model == DEMO_MODEL,
+                    counts=dict(record.outcome.counts) if record.outcome else {},
+                    agent_count=len(record.personas),
                 )
             )
     for path in store.legacy_files():

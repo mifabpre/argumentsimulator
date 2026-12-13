@@ -1,4 +1,4 @@
-"""Step 3 (Briefing): per-situation overrides, building, per-agent review and re-run."""
+"""Step 3 (Preparación): what each character thinks at the start. Decisions, building, review and re-run."""
 
 from __future__ import annotations
 
@@ -9,122 +9,127 @@ from rich.markup import escape
 from rich.table import Table
 
 from ...domain.briefing import Briefing
-from ...domain.stance import display_stance
-from ...errors import AppError, InvalidInput, NotFound
+from ...errors import InvalidInput, NotFound
 from ...services import briefing as briefing_service
 from ...services import overrides as override_service
 from ...services import situations as situation_service
-from ...services._common import resolve_layout
 from ...services.briefing import BuildReport
 from ...services.debates import prepare_rerun
 from ...services.workspace import workspace_status
-from ...storage.personas import PersonaStore
+from .. import texts
 from ..friendly import ASK_THE_INSTALLER
 from ..input import Cancelled
 from .context import Context, guarded
+from .names import agent_names
 
 logger = logging.getLogger(__name__)
 
-STANCE_OPTIONS = [("a favor", "a favor"), ("en contra", "en contra"), ("abstencion", "abstención")]
+STANCE_OPTIONS = [("a favor", "a favor"), ("en contra", "en contra"), ("abstencion", "no se decide")]
+STANCE_QUESTION = "Si está a favor, en contra o no se decide"
+CONFIDENCE_QUESTION = "Cuánta seguridad tiene (0 = ninguna, 100 = total)"
 
-
-def agent_names(slug: str) -> dict[str, str]:
-    """Display names for the agents of a situation (falls back to the slug)."""
-    store = PersonaStore(resolve_layout())
-    names: dict[str, str] = {}
-    for agent in situation_service.get(slug).agents:
-        try:
-            names[agent] = store.load(agent).persona.name
-        except AppError:
-            names[agent] = agent
-    return names
+_SOURCE_WORDS = {
+    "override": "lo decidiste tú",
+    "llm": "lo pensó la IA",
+    "edited": "lo cambiaste tú",
+    "default": "valor inicial",
+}
 
 
 def _source(briefing: Briefing, key: str) -> str:
     source = briefing.sources.get(key)
-    return {"override": "fijado", "llm": "IA", "edited": "editado", "default": "por defecto"}.get(
-        source.value if source else "", "-"
-    )
+    return _SOURCE_WORDS.get(source.value if source else "", "-")
 
 
 def show_briefing(ctx: Context, briefing: Briefing, name: str) -> None:
-    table = Table(title=f"Briefing de {name}", box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("Campo", no_wrap=True)
+    table = Table(title=f"Lo que piensa {name} al empezar", box=box.SIMPLE_HEAD, title_justify="left")
+    table.add_column("Qué es", no_wrap=True)
     table.add_column("Valor")
-    table.add_column("Origen", no_wrap=True)
+    table.add_column("Quién lo puso", no_wrap=True)
     if not briefing.ok:
-        table.add_row("estado", "no pudo pensar", "", style="red")
-    stance = display_stance(briefing.initial_stance) if briefing.initial_stance else "sin postura"
-    confidence = "-" if briefing.initial_confidence is None else str(briefing.initial_confidence)
-    table.add_row("opinión", escape(briefing.opinion or "(vacía)"), _source(briefing, "opinion"))
-    table.add_row("postura", stance, _source(briefing, "stance"))
-    table.add_row("confianza", confidence, _source(briefing, "confidence"))
-    table.add_row("revisado", "sí" if briefing.reviewed else "no", "")
+        table.add_row("Estado", "No pudo pensar", "", style="red")
+    stance = texts.stance_phrase(briefing.initial_stance) if briefing.initial_stance else "sin postura"
+    confidence = texts.confidence_phrase(briefing.initial_confidence)
+    table.add_row("Qué opina", escape(briefing.opinion or "(vacío)"), _source(briefing, "opinion"))
+    table.add_row("Está", stance, _source(briefing, "stance"))
+    table.add_row("Seguridad", confidence, _source(briefing, "confidence"))
+    table.add_row("Ya lo miraste", "sí" if briefing.reviewed else "no", "")
     ctx.console.print(table)
 
 
-# ----------------------------------------------------------------------------- overrides
+# ----------------------------------------------------------------------------- decisions (overrides)
 
 
 def overrides_flow(ctx: Context, slug: str) -> None:
-    """Fix stance, confidence and/or opinion per agent BEFORE building (partial is fine)."""
+    """Decide stance, confidence and/or opinion per character BEFORE building (partial is fine)."""
     names = agent_names(slug)
     while True:
         overrides = override_service.get_overrides(slug)
-        table = Table(title="Opiniones fijadas", box=box.SIMPLE_HEAD, title_justify="left")
-        for column in ("Agente", "Postura", "Confianza", "Opinión"):
+        table = Table(title="Lo que decidiste tú", box=box.SIMPLE_HEAD, title_justify="left")
+        for column in ("Personaje", "Está", "Seguridad", "Qué opina"):
             table.add_column(column)
         for agent in situation_service.get(slug).agents:
             fixed = overrides.for_agent(agent)
+            free = "(lo decide la IA)"
             table.add_row(
                 escape(names.get(agent, agent)),
-                display_stance(fixed.stance) if fixed.stance else "(libre)",
-                "(libre)" if fixed.confidence is None else str(fixed.confidence),
-                escape(fixed.opinion[:60] + ("…" if len(fixed.opinion) > 60 else "")) if fixed.opinion else "(libre)",
+                texts.stance_phrase(fixed.stance) if fixed.stance else free,
+                free if fixed.confidence is None else texts.confidence_phrase(fixed.confidence),
+                escape(fixed.opinion[:60] + ("…" if len(fixed.opinion) > 60 else "")) if fixed.opinion else free,
             )
         ctx.console.print(table)
-        ctx.say("Lo que dejes libre lo decide la IA; lo que fijes se respeta.")
         try:
             agent = ctx.prompter.choose(
-                "¿De qué agente fijas algo?", [(a, names.get(a, a)) for a in situation_service.get(slug).agents]
+                "¿Sobre qué personaje decides?", [(a, names.get(a, a)) for a in situation_service.get(slug).agents]
             )
+            name = names.get(agent, agent)
+            ctx.say(f"Decide tú lo que piensa {name}. Lo que no decidas, lo decide la IA.")
             field = ctx.prompter.choose(
-                f"¿Qué fijas para {names.get(agent, agent)}?",
-                [("stance", "postura"), ("confidence", "confianza"), ("opinion", "opinión (editor)"), ("clear", "quitar todo lo fijado")],
+                f"¿Qué decides sobre {name}?",
+                [
+                    ("stance", "1) Si está a favor, en contra o no se decide"),
+                    ("confidence", "2) Cuánta seguridad tiene (0 = ninguna, 100 = total)"),
+                    ("opinion", "3) Qué opina, con sus palabras"),
+                    ("clear", "4) Quitar lo que decidí"),
+                ],
             )
         except Cancelled:
             return
-        guarded(ctx, lambda: _set_override(ctx, slug, agent, field))  # noqa: B023 (runs immediately inside this loop turn)
+        guarded(ctx, lambda: _set_override(ctx, slug, agent, field, names))  # noqa: B023 (runs immediately inside this loop turn)
 
 
-def _set_override(ctx: Context, slug: str, agent: str, field: str) -> None:
+def _set_override(ctx: Context, slug: str, agent: str, field: str, names: dict[str, str]) -> None:
+    name = names.get(agent, agent)
     if field == "clear":
-        if ctx.prompter.confirm(f"¿Quitar lo fijado para '{agent}'?"):
+        if ctx.prompter.confirm(f"¿Quitar lo que decidiste sobre {name}?"):
             override_service.clear_override(slug, agent)
             ctx.say("Quitado.")
         return
     if field == "stance":
-        stance = ctx.prompter.choose("Postura", STANCE_OPTIONS)
+        stance = ctx.prompter.choose(STANCE_QUESTION, STANCE_OPTIONS)
         override_service.set_override(slug, agent, stance=stance)
     elif field == "confidence":
-        override_service.set_override(slug, agent, confidence=ctx.prompter.ask_int("Confianza", 0, 100))
+        override_service.set_override(slug, agent, confidence=ctx.prompter.ask_int(CONFIDENCE_QUESTION, 0, 100))
     else:
         current = override_service.get_overrides(slug).for_agent(agent).opinion or ""
-        text = ctx.prompter.ask_multiline(f"Opinión fijada de '{agent}'", initial=current)
+        text = ctx.prompter.ask_multiline(f"Qué opina {name}", initial=current)
         if text is None:
-            ctx.say("Texto vacío: no se cambió nada.")
+            ctx.say("No escribiste nada. No se cambió nada.")
             return
         override_service.set_override(slug, agent, opinion=text)
-    ctx.say("Fijado. Se aplicará al generar los briefings.")
+    ctx.say("Listo. Se respetará cuando la IA prepare a los personajes.")
 
 
 # ----------------------------------------------------------------------------- build
 
 
 def report_build(ctx: Context, report: BuildReport, slug: str = "", names: dict[str, str] | None = None) -> None:
-    """Say what a build produced. A failed briefing gets a plain text; the raw error goes to the log."""
+    """Say what a build produced. A failed one gets a plain text; the raw error goes to the log.
+
+    Each failure text has three parts: what happened, what is saved, what to do next (G54).
+    """
     names = names or {}
-    ctx.say(f"Ejecución {report.run_id}: {len(report.briefing_set.briefings)} briefing(s) guardado(s).")
+    ctx.say(f"Listo: se guardó lo que piensa cada personaje al empezar ({len(report.briefing_set.briefings)}).")
     for agent, error in report.failed.items():
         logger.warning("briefing of %r failed in situation %r: %s", agent, slug, error)
         count = ctx.briefing_failures.get((slug, agent), 0) + 1
@@ -134,13 +139,13 @@ def report_build(ctx: Context, report: BuildReport, slug: str = "", names: dict[
         else:
             ctx.prompter.warn(
                 f"No pude hacer pensar a {names.get(agent, agent)}. Esto casi siempre es un problema "
-                "de conexión con la IA. Pulsa Enter para intentarlo otra vez."
+                "de conexión con la IA. Lo que ya estaba hecho está guardado. Pulsa Enter para intentarlo otra vez."
             )
     for agent in report.briefing_set.briefings:  # a character that now works starts counting again
         if agent not in report.failed:
             ctx.briefing_failures.pop((slug, agent), None)
     if report.failed:
-        ctx.say("Puedes reintentarlo desde este mismo paso (b) o regenerar un agente al revisar.")
+        ctx.say("Puedes intentarlo otra vez desde esta pantalla.")
     if report.draft:
         ctx.prompter.warn(
             "Algunos personajes no pudieron pensar su punto de partida. Lo que salió bien está guardado."
@@ -166,18 +171,15 @@ def build_flow(ctx: Context, slug: str, new_run: bool = False) -> None:
         ]
         if needing:
             agents = needing
-            ctx.say(f"Se generarán solo los que faltan o fallaron: {', '.join(needing)}.")
+            ctx.say(f"Voy a preparar solo a los que faltan o fallaron: {', '.join(names.get(a, a) for a in needing)}.")
         elif not ctx.prompter.confirm(
-            "Todos los briefings ya existen. ¿Regenerarlos todos? (se pierden las ediciones y revisiones)"
+            "Todos los personajes ya están preparados. ¿Quieres prepararlos otra vez? Se pierde lo que cambiaste a mano."
         ):
             return
-    elif new_run and not ctx.prompter.confirm(
-        "Re-ejecutar crea una ejecución NUEVA con los personajes actuales y rehace todos los briefings. "
-        "El brief, el texto privado y lo fijado se conservan; los debates anteriores no se tocan. ¿Continuar?"
-    ):
+    elif new_run and not ctx.prompter.confirm(texts.RERUN_QUESTION):
         return
     if status.step("cast").state != "hecho":
-        ctx.prompter.warn("El elenco no está completo todavía: " + status.step("cast").reason_es)
+        ctx.prompter.warn("Todavía faltan personajes: " + texts.step_reason(status.step("cast"), names))
         return
     try:
         with ctx.runtime() as runtime, ctx.progress(names) as progress:
@@ -186,7 +188,7 @@ def build_flow(ctx: Context, slug: str, new_run: bool = False) -> None:
             else:
                 report = briefing_service.build_briefings(slug, runtime, progress=progress, agents=agents)
     except KeyboardInterrupt:
-        ctx.say("Interrumpido. Los briefings ya generados quedaron guardados.")
+        ctx.say(texts.JOB_INTERRUPTED)
         return
     report_build(ctx, report, slug, names)
 
@@ -195,26 +197,26 @@ def build_flow(ctx: Context, slug: str, new_run: bool = False) -> None:
 
 
 def review_flow(ctx: Context, slug: str) -> None:
-    """Review each agent: accept, edit opinion/stance/confidence, regenerate, or move on."""
+    """Look at each character: accept, change what they think, think again, or move on."""
     names = agent_names(slug)
     agents = list(situation_service.get(slug).agents)
     for agent in agents:
         while True:
             try:
                 briefing = briefing_service.review_get(slug, agent)
-            except NotFound as exc:
-                ctx.prompter.warn(exc.message_es)
+            except NotFound:
+                ctx.prompter.warn("Todavía no se preparó a este personaje.")
                 break
             show_briefing(ctx, briefing, names.get(agent, agent))
             choice = ctx.prompter.choose(
-                f"Revisar a {names.get(agent, agent)}",
+                f"Mira lo que piensa {names.get(agent, agent)}",
                 [
-                    ("accept", "a) Aceptar tal cual"),
-                    ("opinion", "e) Editar la opinión (editor)"),
-                    ("stance", "p) Cambiar la postura"),
-                    ("confidence", "c) Cambiar la confianza"),
-                    ("regen", "g) Regenerar este agente"),
-                    ("next", "s) Siguiente"),
+                    ("accept", "a) Está bien así"),
+                    ("opinion", "e) Cambiar lo que opina"),
+                    ("stance", "p) Cambiar si está a favor, en contra o no se decide"),
+                    ("confidence", "c) Cambiar cuánta seguridad tiene"),
+                    ("regen", "g) Que la IA lo piense otra vez"),
+                    ("next", "s) Pasar al siguiente"),
                 ],
             )
             if choice == "next":
@@ -226,24 +228,27 @@ def review_flow(ctx: Context, slug: str) -> None:
 
 def _review_action(ctx: Context, slug: str, agent: str, names: dict[str, str], choice: str) -> str | None:
     briefing = briefing_service.review_get(slug, agent)
+    name = names.get(agent, agent)
     if choice == "accept":
         briefing_service.accept(slug, agent)
-        ctx.say("Aceptado.")
+        ctx.say("Listo, está bien así.")
         return "accepted"
     if choice == "opinion":
-        text = ctx.prompter.ask_multiline(f"Opinión de '{agent}'", initial=briefing.opinion)
+        text = ctx.prompter.ask_multiline(f"Qué opina {name}", initial=briefing.opinion)
         if text is None:
-            ctx.say("Texto vacío: no se cambió nada.")
+            ctx.say("No escribiste nada. No se cambió nada.")
             return None
         briefing_service.review_update(slug, agent, opinion=text)
     elif choice == "stance":
-        briefing_service.review_update(slug, agent, stance=ctx.prompter.choose("Postura", STANCE_OPTIONS))
+        briefing_service.review_update(slug, agent, stance=ctx.prompter.choose(STANCE_QUESTION, STANCE_OPTIONS))
     elif choice == "confidence":
-        briefing_service.review_update(slug, agent, confidence=ctx.prompter.ask_int("Confianza", 0, 100))
+        briefing_service.review_update(slug, agent, confidence=ctx.prompter.ask_int(CONFIDENCE_QUESTION, 0, 100))
     elif choice == "regen":
         if not ctx.require_model("regenerate a briefing"):
             return None
-        if briefing.reviewed and not ctx.prompter.confirm("Este briefing ya está revisado. ¿Regenerarlo y perder los cambios?"):
+        if briefing.reviewed and not ctx.prompter.confirm(
+            f"Ya miraste lo que piensa {name}. ¿Quieres que la IA lo piense otra vez? Perderás tus cambios."
+        ):
             return None
         with ctx.runtime() as runtime, ctx.progress(names) as progress:
             report = briefing_service.regenerate_agent(slug, agent, runtime, progress=progress)
@@ -266,16 +271,20 @@ def briefing_screen(ctx: Context, slug: str) -> None:
         ctx.breadcrumb(slug, "briefing")
         try:
             status = workspace_status(slug)
+            names = agent_names(slug)
             step = status.step("briefing")
-            ctx.say(f"Briefing: {step.state}. {step.reason_es}")
+            ctx.say(f"Preparación: {step.state}. {texts.step_reason(step, names)}")
+            for index, raw in enumerate(step.details):
+                key, params = step.detail_keys[index] if index < len(step.detail_keys) else ("", {})
+                ctx.say(f"! {texts.detail_text(key, params, names) or raw}")
             choice = ctx.prompter.choose(
-                "Paso 3 · Briefing",
+                "Paso 3 · Preparación",
                 [
-                    ("overrides", "o) Fijar opiniones (postura, confianza u opinión) antes de generar"),
-                    ("relations", "l) Relaciones entre personajes (opcional)"),
-                    ("build", "g) Generar briefings"),
-                    ("review", "r) Revisar briefings"),
-                    ("rerun", "n) Re-ejecutar con el elenco actual (ejecución nueva)"),
+                    ("overrides", "o) Decidir yo lo que piensa alguien (antes de preparar)"),
+                    ("relations", "l) Cómo se llevan entre ellos (opcional)"),
+                    ("build", "g) Hacer que la IA piense el punto de partida de cada personaje"),
+                    ("review", "r) Mirar lo que pensó cada personaje"),
+                    ("rerun", "n) Empezar de nuevo con los cambios"),
                 ],
             )
         except Cancelled:

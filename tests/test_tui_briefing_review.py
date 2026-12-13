@@ -53,7 +53,7 @@ def test_building_shows_n_of_total_progress_with_elapsed_time(
     text = screen_text(ctx)
     assert "[1/2] Álvaro está pensando" in text and "[2/2] Pepe está pensando" in text
     assert text.count("terminado en 00:") == 2
-    assert "Ejecución r001: 2 briefing(s) guardado(s)" in text
+    assert "Listo: se guardó lo que piensa cada personaje al empezar (2)." in text
 
 
 def test_a_failed_briefing_is_reported_and_only_the_failed_one_is_retried(
@@ -95,7 +95,7 @@ def test_review_edits_opinion_stance_and_confidence_and_accepts(
     assert all(alvaro.sources[k].value == "edited" for k in ("opinion", "stance", "confidence"))
     assert alvaro.reviewed and briefing_service.review_get("s", "pepe").reviewed
     assert workspace_status("s").step("briefing").state == "hecho"
-    assert "Origen" in screen_text(ctx)  # the sources column is shown
+    assert "Quién lo puso" in screen_text(ctx)  # the sources column is shown
 
 
 def test_regenerating_a_reviewed_briefing_asks_first(data_root: Path, make_v2: Callable[..., Any]) -> None:
@@ -105,7 +105,7 @@ def test_regenerating_a_reviewed_briefing_asks_first(data_root: Path, make_v2: C
     runtime = FakeRuntime({"one_shot": [reply(opinion="Nueva IA")]})
     ctx, reader = make_ctx(["r", "g", "n", "s", "s", "b"], runtime=runtime)  # no; then next, next
     briefing_screen(ctx, "s")
-    assert any("¿Regenerarlo y perder los cambios?" in prompt for prompt in reader.prompts)
+    assert any("¿Quieres que la IA lo piense otra vez? Perderás tus cambios." in prompt for prompt in reader.prompts)
     assert runtime.calls == []
     assert briefing_service.review_get("s", "alvaro").opinion == "IA 0"
 
@@ -122,7 +122,7 @@ def test_rerun_asks_for_confirmation_and_does_nothing_on_no(
     runtime = FakeRuntime({"one_shot": [reply(), reply()]})
     ctx, reader = make_ctx(["n", "n", "b"], runtime=runtime)
     briefing_screen(ctx, "s")
-    assert runtime.calls == [] and any("ejecución NUEVA" in prompt for prompt in reader.prompts)
+    assert runtime.calls == [] and any("Empezar de nuevo con los cambios" in prompt for prompt in reader.prompts)
     assert RunStore(__import__("src.services._common", fromlist=["x"]).resolve_layout()).list_run_ids("s") == ["r001"]
 
     ctx, _ = make_ctx(["n", "s", "b"], runtime=runtime)
@@ -138,7 +138,7 @@ def test_interrupting_a_build_keeps_the_briefings_already_generated(
     runtime = FakeRuntime({"one_shot": [reply(), KeyboardInterrupt()]})
     ctx, _ = make_ctx(["g", "b"], runtime=runtime)
     briefing_screen(ctx, "s")
-    assert "Interrumpido" in screen_text(ctx)
+    assert "Paraste la preparación. Lo que ya estaba hecho está guardado." in screen_text(ctx)
     assert briefing_service.review_get("s", "alvaro").ok
     assert runtime.closed
 

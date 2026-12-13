@@ -24,8 +24,8 @@ def test_the_briefing_menu_offers_relations_and_opens_the_screen(make_v2: Any) -
     ctx, _ = make_ctx(["l", "b", "b"])
     briefing_screen(ctx, "s")
     text = screen_text(ctx)
-    assert "l) Relaciones entre personajes (opcional)" in text
-    assert "Esta situación no tiene relaciones" in text
+    assert "2) Cómo se llevan entre ellos (opcional)" in text
+    assert "Todavía no pusiste cómo se llevan los personajes" in text
 
 
 def test_add_with_the_inverse_for_a_symmetric_kind(make_v2: Any) -> None:
@@ -37,7 +37,7 @@ def test_add_with_the_inverse_for_a_symmetric_kind(make_v2: Any) -> None:
     forward, inverse = stored.between("alvaro", "pepe"), stored.between("pepe", "alvaro")
     assert forward is not None and inverse is not None
     assert forward.kind.value == "rival" and inverse.kind.value == "rival" and forward.origin == "user"
-    assert "Relación inversa guardada" in screen_text(ctx)
+    assert "Guardado también al revés." in screen_text(ctx)
 
 
 def test_a_directed_kind_does_not_offer_the_inverse(make_v2: Any) -> None:
@@ -85,13 +85,13 @@ def test_with_a_run_the_first_edit_asks_to_continue_and_no_changes_nothing(
     build_run()
     ctx, reader = make_ctx(["a", "alvaro", "pepe", "trusts", "", "n", "b"])
     relations_screen(ctx, "s")
-    assert any("obliga a re-ejecutar" in prompt for prompt in reader.prompts)
+    assert any("tendrás que empezar de nuevo la Preparación" in prompt for prompt in reader.prompts)
     assert rel.get_relations("s").relations == []
 
     # Yes: saved, and it asks only once per visit.
     ctx, reader = make_ctx(["a", "alvaro", "pepe", "trusts", "", "s", "a", "pepe", "alvaro", "distrusts", "", "b"])
     relations_screen(ctx, "s")
-    assert sum("obliga a re-ejecutar" in prompt for prompt in reader.prompts) == 1
+    assert sum("tendrás que empezar de nuevo la Preparación" in prompt for prompt in reader.prompts) == 1
     assert len(rel.get_relations("s").relations) == 2
 
 
@@ -99,7 +99,7 @@ def test_without_a_run_there_is_no_confirmation(make_v2: Any) -> None:
     make_v2("s")
     ctx, reader = make_ctx(["a", "alvaro", "pepe", "trusts", "", "b"])
     relations_screen(ctx, "s")
-    assert not any("obliga a re-ejecutar" in prompt for prompt in reader.prompts)
+    assert not any("tendrás que empezar de nuevo la Preparación" in prompt for prompt in reader.prompts)
 
 
 def test_propose_reviews_one_at_a_time_and_saves_only_what_is_accepted(make_v2: Any) -> None:
@@ -115,8 +115,8 @@ def test_propose_reviews_one_at_a_time_and_saves_only_what_is_accepted(make_v2: 
     relations_screen(ctx, "s")
     stored = rel.get_relations("s")
     assert [r.pair for r in stored.relations] == [("alvaro", "pepe")] and stored.relations[0].origin == "llm"
-    assert "ningún texto privado" in " ".join(screen_text(ctx).split())
-    assert "Propuestas aceptadas: 1 de 2" in screen_text(ctx)
+    assert "No verá lo que solo sabe cada uno" in " ".join(screen_text(ctx).split())
+    assert "Ideas aceptadas: 1 de 2" in screen_text(ctx)
     assert all("Secreto" not in prompt for _, prompt in runtime.calls)
 
 

@@ -83,7 +83,7 @@ class RunStore:
         try:
             return Run.model_validate(data)
         except ValidationError as exc:
-            raise InvalidInput(f"run.json de '{run_id}' no es válido: {exc}") from exc
+            raise InvalidInput(f"run.json de '{run_id}' no es válido: {exc}", code="damaged_file") from exc
 
     def snapshot_persona(self, situation: str, run_id: str, persona: Persona) -> Run:
         """Add one persona to an existing run's snapshot (used when the cast grew)."""
@@ -115,11 +115,11 @@ class RunStore:
             return None
         data, warning = read_json_tolerant(target)
         if warning is not None:
-            raise InvalidInput(f"briefings.json de '{run_id}' está dañado: {warning}")
+            raise InvalidInput(f"briefings.json de '{run_id}' está dañado: {warning}", code="damaged_file")
         try:
             return BriefingSet.model_validate(data)
         except ValidationError as exc:
-            raise InvalidInput(f"briefings.json de '{run_id}' no es válido: {exc}") from exc
+            raise InvalidInput(f"briefings.json de '{run_id}' no es válido: {exc}", code="damaged_file") from exc
 
     def load_relations(self, situation: str, run_id: str) -> RelationSet:
         """The run's relation snapshot; a run without ``relations.json`` has none."""
@@ -128,11 +128,11 @@ class RunStore:
             return RelationSet()
         data, warning = read_json_tolerant(target)
         if warning is not None:
-            raise InvalidInput(f"relations.json de '{run_id}' está dañado: {warning}")
+            raise InvalidInput(f"relations.json de '{run_id}' está dañado: {warning}", code="damaged_file")
         try:
             return RelationSet.model_validate(data)
         except ValidationError as exc:
-            raise InvalidInput(f"relations.json de '{run_id}' no es válido: {exc}") from exc
+            raise InvalidInput(f"relations.json de '{run_id}' no es válido: {exc}", code="damaged_file") from exc
 
     def save_briefings(self, situation: str, briefing_set: BriefingSet) -> None:
         target = self.layout.briefings_path(situation, briefing_set.run_id)

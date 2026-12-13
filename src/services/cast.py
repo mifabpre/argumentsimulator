@@ -109,7 +109,7 @@ def generate(
     items = extract_json_array(raw)
     if not items:
         notify(progress, 1, 1, "cast", "failed")
-        raise LLMError("El modelo no devolvió un array JSON de personajes. Reintenta el comando.")
+        raise LLMError("El modelo no devolvió un array JSON de personajes. Reintenta el comando.", code="llm_bad_json")
 
     taken = set(store.load_all()[0])
     results: list[PersonaCheck] = []
@@ -146,7 +146,7 @@ def propose_from_description(
     raw = runtime.one_shot(build_persona_proposal_prompt(description))
     payload = extract_json_object(raw)
     if payload is None:
-        raise LLMError("El modelo no devolvió un objeto JSON de personaje. Reintenta.")
+        raise LLMError("El modelo no devolvió un objeto JSON de personaje. Reintenta.", code="llm_bad_json")
     taken = set(PersonaStore(layout).load_all()[0])
     draft = dict(payload)
     draft["slug"] = _unique_slug(str(draft.get("slug") or draft.get("name") or ""), taken)
@@ -199,7 +199,7 @@ def edit_field(draft: dict[str, Any], field_name: str, raw_value: str) -> dict[s
     report an invalid value instead of it being fixed silently.
     """
     if field_name == "slug":
-        raise InvalidInput("El identificador (slug) no se puede cambiar.")
+        raise InvalidInput("El identificador (slug) no se puede cambiar.", code="field_locked")
     if field_name not in EDITABLE_FIELDS:
         raise InvalidInput(
             f"Campo desconocido: '{field_name}'. Campos: {', '.join(EDITABLE_FIELDS)}."

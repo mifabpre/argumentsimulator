@@ -1104,9 +1104,10 @@ def cmd_debate_replay(args: argparse.Namespace) -> int:
         print(render_view(data.view))
         return 0
     names = event_names(data.events)
+    pairs: dict[str, tuple[str, str]] = {}
     step = getattr(args, "step", False) and sys.stdin.isatty()
     for event in data.events:
-        line = describe_event(event, names)
+        line = describe_event(event, names, pairs)
         if line is None:
             continue
         print(line)
@@ -1211,8 +1212,22 @@ def _auto_migrate() -> None:
 # -- parser -----------------------------------------------------------------------------------------------
 
 
+class SpanishParser(argparse.ArgumentParser):
+    """An ``ArgumentParser`` whose help headings and ``-h`` text are in Spanish (G07).
+
+    Sub-parsers are created with the class of their parent, so every ``--help`` screen uses it.
+    """
+
+    def __init__(self, *args: object, **kwargs: object):
+        kwargs.setdefault("add_help", False)
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self._positionals.title = "argumentos posicionales"
+        self._optionals.title = "opciones"
+        self.add_argument("-h", "--help", action="help", default=argparse.SUPPRESS, help="muestra esta ayuda y sale")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = SpanishParser(
         prog="main.py",
         description="Simulador de debates con IA: discusiones multiagente dirigidas por un moderador.",
     )

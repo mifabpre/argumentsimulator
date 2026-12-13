@@ -60,14 +60,55 @@ def test_ask_int_default_and_back() -> None:
 
 
 def test_confirm_defaults_to_no_and_only_accepts_explicit_yes() -> None:
-    p, _ = prompter(["", "s", "SI", "n", "quizás", KeyboardInterrupt])
+    p, _ = prompter(["", "s", "SI", "n", "sí", "y", "yes", "no", KeyboardInterrupt])
     assert p.confirm("¿Seguro?") is False
     assert p.confirm("¿Seguro?") is True
     assert p.confirm("¿Seguro?") is True
     assert p.confirm("¿Seguro?", default=True) is False
-    assert p.confirm("¿Seguro?") is False
+    for expected in (True, True, True, False):
+        assert p.confirm("¿Seguro?") is expected
     with pytest.raises(Cancelled):
         p.confirm("¿Seguro?")
+
+
+def test_confirm_asks_again_after_an_answer_it_does_not_understand() -> None:
+    ctx, reader = make_ctx(["claro", "quizás", "s"])
+    assert ctx.prompter.confirm("¿Seguro?") is True
+    assert len(reader.prompts) == 3
+    assert ctx.console.export_text().count("No entendí. Escribe S para sí o N para no.") == 2
+
+
+def test_confirm_prompt_says_how_to_answer_and_the_default_in_words() -> None:
+    p, reader = prompter(["", ""])
+    p.confirm("¿Seguro?")
+    p.confirm("¿Seguro?", default=True)
+    assert "Escribe S para sí o N para no. Si solo pulsas Enter, se elige No." in reader.prompts[0]
+    assert "Escribe S para sí o N para no. Si solo pulsas Enter, se elige Sí." in reader.prompts[1]
+
+
+def test_choose_shows_numbers_only_and_keeps_the_letters_as_hidden_shortcuts() -> None:
+    options = [("gen", "g) Generar"), ("ed", "e) Editar"), ("plain", "Otra cosa")]
+    ctx, _ = make_ctx(["2", "g", "plain", "b"])
+    p = ctx.prompter
+    assert p.choose("Menú", options) == "ed"
+    assert p.choose("Menú", options) == "gen"
+    assert p.choose("Menú", options) == "plain"
+    with pytest.raises(Back):
+        p.choose("Menú", options)
+    text = ctx.console.export_text()
+    assert "1) Generar" in text and "2) Editar" in text and "3) Otra cosa" in text
+    assert "g) Generar" not in text and "e) Editar" not in text
+
+
+def test_choose_accepts_hidden_aliases() -> None:
+    p, _ = prompter(["z"])
+    assert p.choose("Menú", [("uno", "Primera")], aliases={"z": "uno"}) == "uno"
+
+
+def test_ask_line_hint_says_that_nothing_is_saved_when_cancelling() -> None:
+    p, reader = prompter(["hola"])
+    p.ask_line("Nombre")
+    assert "(Enter vacío para cancelar. No se guarda nada si cancelas.)" in reader.prompts[0]
 
 
 # --- multiline ------------------------------------------------------------------------
@@ -108,7 +149,7 @@ def test_multiline_editor_failure_is_cancelled(tmp_path: Path, monkeypatch: pyte
     ctx, _ = make_ctx([])
     with pytest.raises(Cancelled):
         ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp")
-    assert "código 3" in ctx.console.export_text()
+    assert "El editor se cerró sin guardar. No se cambió nada." in ctx.console.export_text()
 
 
 def test_multiline_falls_back_to_the_fin_block_without_an_editor() -> None:
@@ -131,7 +172,7 @@ def test_multiline_falls_back_when_the_editor_cannot_start(
     monkeypatch.setenv("ARGSIM_EDITOR", "definitely-not-an-editor-xyz")
     ctx, _ = make_ctx(["texto", ".fin"])
     assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "texto"
-    assert "No se pudo abrir el editor" in ctx.console.export_text()
+    assert "No pude abrir el editor" in ctx.console.export_text()
 
 
 def test_python_scripts_run_with_the_current_interpreter(tmp_path: Path) -> None:
@@ -193,8 +234,7 @@ def test_a_fast_returning_editor_with_an_unchanged_file_makes_the_user_confirm_b
     ctx.prompter._read = enter
     assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "Texto escrito a mano"
     assert editing["text"] == "saved"
-    text = ctx.console.export_text()
-    assert "devolvió el control enseguida" in text and "pulsa Enter" in text
+    assert any("¿Terminaste?" in prompt for prompt in reader.prompts)
     assert not list((tmp_path / "tmp").iterdir())  # removed only AFTER the text was read
 
 
@@ -212,7 +252,7 @@ def test_unchanged_content_asks_whether_to_keep_the_old_value(
 ) -> None:
     ctx, reader, _ = stub_prompter(["s"], None, 30.0, monkeypatch, tmp_path)
     assert ctx.prompter.ask_multiline("Brief", initial="valor viejo", tmp_dir=tmp_path / "tmp") == "valor viejo"
-    assert "¿Conservar el valor anterior?" in reader.prompts[-1]
+    assert "No cambiaste el texto. ¿Dejarlo como estaba?" in reader.prompts[-1]
     ctx, _, _ = stub_prompter(["n"], None, 30.0, monkeypatch, tmp_path)
     assert ctx.prompter.ask_multiline("Brief", initial="valor viejo", tmp_dir=tmp_path / "tmp") is None
 
@@ -274,7 +314,7 @@ def test_a_system_editor_that_returns_at_once_makes_the_prompter_ask_for_enter_o
 
     ctx.prompter._editor_runner = runner
     assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "Texto del editor"
-    assert len(reader.prompts) == 1 and "pulsa Enter aquí" in reader.prompts[0]
+    assert len(reader.prompts) == 1 and "¿Terminaste?" in reader.prompts[0]
     text = ctx.console.export_text()
     assert "Se abrió TextEdit. Escribe tu texto, guárdalo y vuelve a esta ventana." in text
     assert "devolvió el control enseguida" not in text
@@ -338,7 +378,7 @@ def test_a_system_editor_with_no_handler_falls_back_to_the_block(
     ctx, _ = make_ctx(["mi texto", ".fin"])
     ctx.prompter._editor_runner = lambda editor, path: 3
     assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "mi texto"
-    assert "No se pudo abrir el editor de textos" in ctx.console.export_text()
+    assert "No pude abrir el editor de textos" in ctx.console.export_text()
     assert not list((tmp_path / "tmp").iterdir())
 
 
@@ -386,3 +426,49 @@ def test_the_crash_message_never_raises_on_an_ascii_only_console(monkeypatch: py
     monkeypatch.setattr(crash, "has_tty", lambda: False)
     crash.show_crash()
     assert "Algo sali" in out.getvalue()
+
+
+# --- plain texts of the editor and the block (Phase 12) -----------------------------------------------
+
+
+def test_the_notepad_sentence_shows_before_the_editor_opens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.platform_support import EditorCommand
+    from src.ui import input as ui_input
+
+    monkeypatch.setattr(
+        ui_input, "resolve_editor", lambda: EditorCommand(argv=["notepad"], waits=True, label_es="el Bloc de notas")
+    )
+    ctx, _ = make_ctx([])
+    seen: list[str] = []
+
+    def runner(editor, path: Path) -> int:
+        seen.append(ctx.console.export_text(clear=False))
+        path.write_text(path.read_text(encoding="utf-8") + "Hola\n", encoding="utf-8")
+        return 0
+
+    ctx.prompter._editor_runner = runner
+    ctx.prompter._clock = Clock()
+    assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "Hola"
+    assert "Se abrirá el Bloc de notas. Escribe tu texto. Cuando termines, pulsa Archivo > Guardar" in seen[0]
+    assert "código" not in ctx.console.export_text().lower()
+
+
+def test_the_editor_file_header_tells_where_to_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, _, seen = stub_prompter([], "Texto\n", 0.2, monkeypatch, tmp_path)
+    original_runner = ctx.prompter._editor_runner
+    headers: list[str] = []
+
+    def runner(editor, path: Path) -> int:
+        headers.append(path.read_text(encoding="utf-8"))
+        return original_runner(editor, path)
+
+    ctx.prompter._editor_runner = runner
+    ctx.prompter.ask_multiline("Descripción", tmp_dir=tmp_path / "tmp")
+    assert headers[0].splitlines()[:2] == ["#> Descripción", "#> Escribe debajo de esta línea"]
+
+
+def test_the_fin_block_explains_the_end_marker_and_shows_the_line_number() -> None:
+    ctx, reader = make_ctx(["uno", "dos", ".fin"])
+    assert ctx.prompter.ask_multiline("Descripción") == "uno\ndos"
+    assert "Escribe tu texto. Cuando termines, escribe .fin en una línea nueva y pulsa Enter." in ctx.console.export_text()
+    assert reader.prompts == ["(línea 1) ", "(línea 2) ", "(línea 3) "]

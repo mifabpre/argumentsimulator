@@ -22,6 +22,7 @@ from ...engine.runner import EngineRunner
 from ...errors import AppError
 from ...services import debates as debate_service
 from ...services import situations as situation_service
+from .. import texts
 from ..console import agent_styles, help_text
 from ..input import Cancelled
 from ..plain import UsageError, parse_command, run_plain
@@ -29,11 +30,11 @@ from ..render import (
     DebateView,
     agent_name_text,
     debate_panel,
-    outcome_lines,
     render_to_ansi,
     vote_table,
 )
 from .context import Context, close_when_stopped
+from .names import agent_names
 
 COMMAND_NAMES = ("pause", "resume", "step", "more", "fact", "ask", "status", "help", "vote", "close", "log", "q")
 
@@ -207,7 +208,7 @@ class DebateScreen:
     def _fact_or_ask(self, word: str, rest: str) -> bool:
         prompter = self.ctx.prompter
         if word == "fact":
-            text = rest or prompter.ask_multiline("Hecho público del moderador (lo recibirán todos los agentes)")
+            text = rest or prompter.ask_multiline("Dato para todos (lo oirán todos los personajes)")
             if not text:
                 self.ctx.say("Texto vacío: no se envió nada.")
                 return True
@@ -253,7 +254,7 @@ class DebateScreen:
         console.print(table)
         styles = agent_styles(names)
         stances = Table(box=box.SIMPLE_HEAD)
-        stances.add_column("Agente")
+        stances.add_column("Personaje")
         stances.add_column("Postura actual")
         for slug, (stance, confidence) in snap["stances"].items():
             stances.add_row(agent_name_text(names.get(slug, slug), styles.get(slug)), f"{display_stance(stance)} {confidence}")
@@ -387,24 +388,35 @@ class DebateScreen:
         console = self.ctx.console
         if record.votes:
             console.print(vote_table(record.votes, names))
-        for line in outcome_lines(record.outcome):
-            console.print(line, markup=False)
+        console.print(texts.outcome_sentence(record.outcome, len(record.personas)), markup=False)
 
 
 def settings_form(ctx: Context, slug: str) -> dict[str, object]:
     """Ask the debate settings with the situation's defaults."""
     defaults = situation_service.get(slug).debate_defaults
     prompter = ctx.prompter
+    questions = texts.SETTINGS_QUESTIONS
+
+    def ask_number(key: str, lo: int, hi: int, default: int) -> int:
+        question, explanation = questions[key]
+        ctx.say(explanation)
+        return prompter.ask_int(question, lo, hi, default)
+
     settings: dict[str, object] = {
-        "min_turns_per_agent": prompter.ask_int("Turnos mínimos por agente en cada discusión", 1, 20, defaults.min_turns_per_agent),
-        "max_rounds": prompter.ask_int("Rondas máximas (luego se vota)", 1, 10, defaults.max_rounds),
-        "plenary": prompter.confirm("¿Pleno antes de la votación?", default=defaults.plenary),
-        "min_turns_before_early_end": prompter.ask_int(
-            "Turnos por agente antes de poder terminar antes de tiempo", 1, 20, defaults.min_turns_before_early_end
-        ),
+        "min_turns_per_agent": ask_number("min_turns_per_agent", 1, 20, defaults.min_turns_per_agent),
+        "max_rounds": ask_number("max_rounds", 1, 10, defaults.max_rounds),
     }
-    parallel = prompter.ask_int("Parejas en paralelo (experimental)", 1, 6, defaults.max_parallel_pairs)
-    settings["max_parallel_pairs"] = parallel
+    question, explanation = questions["plenary"]
+    ctx.say(explanation)
+    settings["plenary"] = prompter.confirm(question, default=defaults.plenary)
+    settings["min_turns_before_early_end"] = ask_number(
+        "min_turns_before_early_end", 1, 20, defaults.min_turns_before_early_end
+    )
+    settings["max_parallel_pairs"] = ask_number("max_parallel_pairs", 1, 6, defaults.max_parallel_pairs)
+    for line in texts.settings_summary(
+        int(settings["min_turns_per_agent"]), int(settings["max_rounds"]), bool(settings["plenary"])  # type: ignore[call-overload]
+    ):
+        ctx.say(line)
     return settings
 
 
@@ -418,7 +430,7 @@ def run_debate_screen(ctx: Context, runner: EngineRunner) -> int:
     except Exception as exc:
         if type(exc).__name__ != "NoConsoleScreenBufferError":
             raise
-        ctx.prompter.warn("Esta terminal no admite el panel en vivo; se usa el modo texto.")
+        ctx.prompter.warn(texts.LIVE_PANEL_UNAVAILABLE)
         return run_plain(runner, interactive=ctx.interactive)
     except KeyboardInterrupt:
         screen.stop_engine()
@@ -435,13 +447,16 @@ def start_debate_flow(ctx: Context, slug: str, start: Callable[..., object] | No
             return
         settings = settings_form(ctx, slug)
         prepared = debate_service.prepare_debate(slug, settings)
-        if prepared.unreviewed and not ctx.prompter.confirm(
-            f"Los briefings de {', '.join(prepared.unreviewed)} no están revisados. ¿Iniciar el debate igualmente?"
-        ):
-            ctx.say("No se inició el debate.")
-            return
+        if prepared.unreviewed:
+            names = agent_names(slug)
+            who = _and_list([names.get(agent, agent) for agent in prepared.unreviewed])
+            if not ctx.prompter.confirm(
+                f"Todavía no miraste lo que piensan {who} al empezar. ¿Empezar el debate así?"
+            ):
+                ctx.say("No se empezó el debate.")
+                return
         if prepared.record.config.max_parallel_pairs > 1:
-            ctx.prompter.warn("Las parejas en paralelo aún no están implementadas: se ejecutan en serie.")
+            ctx.prompter.warn("Las conversaciones a la vez todavía no están disponibles: van de una en una.")
         runtime = ctx.open_debate_runtime()
         runner = None
         try:
@@ -450,9 +465,16 @@ def start_debate_flow(ctx: Context, slug: str, start: Callable[..., object] | No
         finally:
             close_when_stopped(runtime, runner)
     except Cancelled:
-        ctx.say("Cancelado: no se inició el debate.")
+        ctx.say("Cancelado: no se empezó el debate.")
     except AppError as exc:
         ctx.error(exc)
+
+
+def _and_list(items: list[str]) -> str:
+    """``A``, ``A y B`` or ``A, B y C``."""
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " y " + items[-1]
 
 
 __all__ = ["DebateCompleter", "DebateScreen", "run_debate_screen", "settings_form", "start_debate_flow"]

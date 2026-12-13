@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from rich.console import Console
@@ -26,6 +26,7 @@ from rich.markup import escape
 from ..config import load_config
 from ..platform_support import EditorCommand, default_editor, system_name
 from . import console as ui_console
+from . import texts
 
 FIN_MARKER = ".fin"
 FAST_RETURN_S = 2.0  # an editor that returns sooner than this probably handed the file to another window
@@ -149,7 +150,7 @@ class Prompter:
     ) -> str:
         """A single line. An empty answer keeps ``default``; with no default it cancels."""
         suffix = f" [{default}]" if default else ""
-        hint = " (Enter vacío = cancelar)" if required and default is None else ""
+        hint = f" {texts.ASK_LINE_HINT}" if required and default is None else ""
         while True:
             answer = self.read(f"{label}{suffix}{hint}: ", completions).strip()
             if answer:
@@ -161,16 +162,18 @@ class Prompter:
             return ""
 
     def confirm(self, question: str, default: bool = False) -> bool:
-        """Yes/no. Anything but an explicit yes is ``default``; Ctrl+C is ``Cancelled``."""
-        hint = "S/n" if default else "s/N"
-        answer = self.read(f"{question} [{hint}] ").strip().lower()
-        if not answer:
-            return default
-        if answer in ("s", "si", "sí", "y", "yes"):
-            return True
-        if answer in ("n", "no"):
-            return False
-        return default
+        """Yes/no. Enter picks ``default``; any other answer asks again; Ctrl+C is ``Cancelled``."""
+        default_word = "Sí" if default else "No"
+        prompt = f"{question} Escribe S para sí o N para no. Si solo pulsas Enter, se elige {default_word}. "
+        while True:
+            answer = self.read(prompt).strip().lower()
+            if not answer:
+                return default
+            if answer in ("s", "si", "sí", "y", "yes"):
+                return True
+            if answer in ("n", "no"):
+                return False
+            self.warn(texts.CONFIRM_RETRY)
 
     def choose(
         self,
@@ -178,19 +181,22 @@ class Prompter:
         options: Sequence[tuple[str, str]],
         allow_back: bool = True,
         default: str | None = None,
+        aliases: Mapping[str, str] | None = None,
     ) -> str:
-        """Pick one of ``options`` (``(key, label)``) by key or by number. ``b`` goes back.
+        """Pick one of ``options`` (``(key, label)``) by number. ``b`` goes back.
 
+        Always shows numbers. A label of the form ``"g) Generar"`` shows as ``"1) Generar"`` and the
+        letter ``g`` stays a hidden shortcut; so do ``aliases`` (alias to key) and the typed key.
         Returns the key. Re-asks on an unknown answer. An empty answer picks ``default``.
         """
         self.console.print(f"[title]{escape(title)}[/title]")
-        shortcuts: dict[str, str] = {}
+        shortcuts: dict[str, str] = {alias.lower(): key for alias, key in (aliases or {}).items()}
         for index, (key, label) in enumerate(options, start=1):
-            if len(label) > 3 and label[1:3] == ") ":  # "g) Generar": the letter is a shortcut
-                shortcuts[label[0].lower()] = key
-                self.console.print(ui_console.menu_text(label, indent="  "))
-            else:
-                self.console.print(ui_console.menu_text(f"{index}) {label}", indent="  "))
+            text = label
+            if len(label) > 3 and label[1:3] == ") ":  # "g) Generar": the letter is a hidden shortcut
+                shortcuts.setdefault(label[0].lower(), key)
+                text = label[3:]
+            self.console.print(ui_console.menu_text(f"{index}) {text}", indent="  "))
         if allow_back:
             self.console.print(ui_console.menu_text("b) Volver", indent="  "))
         keys = [key for key, _ in options]
@@ -199,15 +205,18 @@ class Prompter:
             lowered = answer.lower()
             if not answer and default is not None:
                 return default
+            exact = next((key for key in keys if key == answer), None)
+            if exact is not None:  # a key that is itself a digit string beats the position
+                return exact
+            if answer.isdigit() and 1 <= int(answer) <= len(options):
+                return options[int(answer) - 1][0]
             if lowered in shortcuts:
                 return shortcuts[lowered]
             if allow_back and lowered in ("b", "volver"):
                 raise Back
             if lowered in (key.lower() for key in keys):
                 return next(key for key in keys if key.lower() == lowered)
-            if answer.isdigit() and 1 <= int(answer) <= len(options):
-                return options[int(answer) - 1][0]
-            self.warn("Opción no reconocida. Escribe el número o el nombre" + (", o 'b' para volver." if allow_back else "."))
+            self.warn("No entendí esa opción. Escribe el número" + (", o b para volver." if allow_back else "."))
 
     def ask_int(self, label: str, lo: int, hi: int, default: int | None = None) -> int:
         """An integer in ``[lo, hi]``; re-asks on invalid input. ``b`` goes back."""
@@ -241,11 +250,7 @@ class Prompter:
             return self._ask_block(title, initial)
         folder = tmp_dir or (load_config().data_root / "tmp")
         folder.mkdir(parents=True, exist_ok=True)
-        header = (
-            f"{COMMENT_PREFIX} {title}\n"
-            f"{COMMENT_PREFIX} Escribe debajo. Las líneas que empiezan con '{COMMENT_PREFIX}' se ignoran.\n"
-            f"{COMMENT_PREFIX} Guarda y cierra el editor para continuar; un texto vacío cancela.\n"
-        )
+        header = f"{COMMENT_PREFIX} {title}\n{COMMENT_PREFIX} {texts.EDITOR_HEADER_LINE}\n"
         fd, name = tempfile.mkstemp(prefix="edit-", suffix=".txt", dir=folder)
         path = Path(name)
         try:  # the temp file lives until the text has been read AND confirmed
@@ -253,61 +258,65 @@ class Prompter:
                 handle.write(header + initial)
             original = path.read_bytes()
             if editor.waits:
-                self.say(f"Abriendo {editor.label_es}... guarda y ciérralo para continuar.")
+                if editor.label_es == "el Bloc de notas":
+                    self.say(texts.NOTEPAD_LINE)
+                else:
+                    self.say(
+                        f"Se abrirá {editor.label_es}. Escribe tu texto, guárdalo y cierra la ventana. "
+                        "Después vuelve aquí."
+                    )
             started = self._clock()
             try:
                 code = self._editor_runner(editor, path)
-            except OSError as exc:
-                self.warn(f"No se pudo abrir {editor.label_es}: {exc}. Usando el modo por bloque.")
+            except OSError:
+                self.warn(f"No pude abrir {editor.label_es}. Vas a escribir aquí, en esta ventana.")
                 return self._ask_block(title, initial)
             except KeyboardInterrupt:
                 raise Cancelled from None
             if code != 0 and not editor.waits:
-                self.warn(f"No se pudo abrir {editor.label_es}. Usando el modo por bloque.")
+                self.warn(f"No pude abrir {editor.label_es}. Vas a escribir aquí, en esta ventana.")
                 return self._ask_block(title, initial)
             if code != 0:
-                self.warn(f"El editor terminó con el código {code}; se cancela la edición.")
+                self.warn(texts.EDITOR_CLOSED_NO_SAVE)
                 raise Cancelled
             if not editor.waits:
                 # The system opened its own editor and returned at once: wait for the user to save.
                 self.say(f"Se abrió {editor.label_es}. Escribe tu texto, guárdalo y vuelve a esta ventana.")
-                try:
-                    self.read("Cuando hayas guardado, pulsa Enter aquí: ")
-                except EndOfInput:
-                    pass  # no console to wait on: read what is in the file
+                self._wait_until_done()
             elif self._clock() - started < FAST_RETURN_S and path.read_bytes() == original:
                 # Windows 11 Notepad can hand the file to a window that is already open and exit.
-                self.warn(
-                    "El editor devolvió el control enseguida (quizá abrió el archivo en otra ventana). "
-                    "Guarda el texto y cierra el editor; luego pulsa Enter para continuar."
-                )
-                try:
-                    self.read("Pulsa Enter cuando hayas terminado... ")
-                except EndOfInput:
-                    pass  # no console to wait on: read what is in the file
+                self._wait_until_done()
             data = path.read_bytes()
             text = data.decode("utf-8-sig")
             lines = [line for line in text.splitlines() if not line.startswith(COMMENT_PREFIX)]
             result = "\n".join(lines).strip()
             if data == original and initial.strip():
-                if self.confirm("No hubo cambios en el texto. ¿Conservar el valor anterior?", default=True):
+                if self.confirm(texts.EDITOR_NO_CHANGE_QUESTION, default=True):
                     return initial.strip() or None
                 return None
             return result or None
         finally:
             path.unlink(missing_ok=True)
 
+    def _wait_until_done(self) -> None:
+        """Ask "¿Terminaste?" until the user says yes (the editor window may still be open)."""
+        try:
+            while not self.confirm(texts.EDITOR_FAST_RETURN_QUESTION, default=True):
+                pass
+        except EndOfInput:
+            pass  # no console to wait on: read what is in the file
+
     def _ask_block(self, title: str, initial: str = "") -> str | None:
         """Fallback: type lines until a line with only ``.fin`` (or Ctrl+Z / Ctrl+D)."""
         self.say(f"{title}")
         if initial:
-            self.say("Texto actual (se reemplaza con lo que escribas):")
+            self.say("Texto que había (lo que escribas lo reemplaza):")
             self.say(initial)
-        self.say(f"Escribe el texto y termina con una línea que solo diga {FIN_MARKER} (Ctrl+C cancela).")
+        self.say(texts.BLOCK_INSTRUCTIONS)
         lines: list[str] = []
         while True:
             try:
-                line = self.read("")
+                line = self.read(f"(línea {len(lines) + 1}) ")
             except EndOfInput:
                 break
             if line.strip() == FIN_MARKER:

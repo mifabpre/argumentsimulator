@@ -255,21 +255,37 @@ def render_view(view: ReplayView) -> str:
 # ---------------------------------------------------------------------------- one-line events
 
 
-def describe_event(event: Event, names: dict[str, str]) -> str | None:
-    """A Spanish line for ``event`` (``None`` for events that carry nothing to show)."""
+def conversation_label(discussion_id: str, names: dict[str, str], pairs: dict[str, tuple[str, str]] | None) -> str:
+    """``Conversación 1 (Elena y Marcus)`` for a discussion id such as ``R1-P1`` (the id itself never shows)."""
+    number = discussion_id.rsplit("-P", 1)[-1] if "-P" in discussion_id else discussion_id
+    pair = (pairs or {}).get(discussion_id)
+    if pair is None:
+        return f"Conversación {number}"
+    return f"Conversación {number} ({names.get(pair[0], pair[0])} y {names.get(pair[1], pair[1])})"
+
+
+def describe_event(
+    event: Event, names: dict[str, str], pairs: dict[str, tuple[str, str]] | None = None
+) -> str | None:
+    """A Spanish line for ``event`` (``None`` for events that carry nothing to show).
+
+    ``pairs`` maps a discussion id to its two characters. It is filled from the ``discussion_started``
+    events, so a caller that feeds the events in order gets ``Conversación 1 (Elena y Marcus)``.
+    """
     d: dict[str, Any] = event.data
     who = lambda slug: names.get(slug, slug)  # noqa: E731
+    talk = lambda discussion_id: conversation_label(discussion_id, names, pairs)  # noqa: E731
     kind = event.type.value
     if kind == "debate_started":
         agents = ", ".join(f"{a['name']} ({_stance(a['stance'], a['confidence'])})" for a in d["agents"])
         demo = "[MODO DEMO: respuestas simuladas] " if d.get("model") == "demo" else ""
         return f"{demo}Debate iniciado. Participantes: {agents}"
     if kind == "session_priming_started":
-        return f"Preparando a {who(d['agent'])}..."
+        return f"{who(d['agent'])} se prepara..."
     if kind == "session_ready":
         return f"{who(d['agent'])} está listo."
     if kind == "session_failed":
-        return f"No se pudo preparar a {who(d['agent'])}: {d.get('reason', '')}"
+        return f"{who(d['agent'])} no pudo prepararse. Esto casi siempre es un problema de conexión con la IA."
     if kind == "round_started":
         pairs = "; ".join(f"{who(a)} y {who(b)}" for a, b in d["pairs"])
         waiting = f" Espera: {who(d['waiting'])}." if d.get("waiting") else ""
@@ -277,8 +293,9 @@ def describe_event(event: Event, names: dict[str, str]) -> str | None:
     if kind == "pairing_note":
         return f"Aviso: {d['note']}."
     if kind == "discussion_started":
-        a, b = d["agents"]
-        return f"[{d['discussion_id']}] Empieza la discusión privada {who(a)} y {who(b)} (abre {who(d['opener'])})."
+        if pairs is not None:
+            pairs[d["discussion_id"]] = (d["agents"][0], d["agents"][1])
+        return f"{talk(d['discussion_id'])} empieza en privado (abre {who(d['opener'])})."
     if kind == "turn_finished":
         t = d["turn"]
         marks = []
@@ -290,13 +307,16 @@ def describe_event(event: Event, names: dict[str, str]) -> str | None:
             marks.append("quiere terminar")
         extra = f" ({', '.join(marks)})" if marks else ""
         return (
-            f"[{t['discussion_id']}] {who(t['agent'])}: {_stance(t['stance'], t['confidence'])}{extra}\n"
+            f"{talk(t['discussion_id'])} · {who(t['agent'])}: {_stance(t['stance'], t['confidence'])}{extra}\n"
             f"    {t['argument']}"
         )
     if kind == "turn_failed":
-        return f"[{d['discussion_id']}] {who(d['agent'])} no respondió en este turno ({d.get('reason', '')})."
+        return f"{talk(d['discussion_id'])} · {who(d['agent'])} no respondió en este turno ({d.get('reason', '')})."
     if kind == "protocol_warning":
-        return f"Aviso de protocolo ({who(d['agent'])}): {d['message']}"
+        return (
+            f"{who(d['agent'])} respondió en un formato que el programa no entendió. "
+            "El programa mantuvo su postura anterior."
+        )
     if kind == "stance_changed":
         return (
             f"{who(d['agent'])} cambió de postura: {display_stance(d['from_stance'])} → "
@@ -313,17 +333,17 @@ def describe_event(event: Event, names: dict[str, str]) -> str | None:
         flag = d["flag"]
         return f"⚑ LÍNEA ROJA ({who(d['agent'])}): {flag['text'] or '(número no válido)'} — {flag['explanation']}"
     if kind == "end_requested":
-        return f"{who(d['agent'])} propone terminar la discusión {d['discussion_id']}."
+        return f"{who(d['agent'])} quiere dejar de hablar en {talk(d['discussion_id'])}."
     if kind == "discussion_ended":
-        return f"[{d['discussion_id']}] Terminó: {END_REASON_ES.get(d['reason'], d['reason'])}."
+        return f"{talk(d['discussion_id'])} terminó: {END_REASON_ES.get(d['reason'], d['reason'])}."
     if kind == "discussion_reopened":
-        return f"[{d['discussion_id']}] Reabierta por el moderador."
+        return f"{talk(d['discussion_id'])} se reabrió."
     if kind == "extra_turns_granted":
-        return f"[{d['discussion_id']}] El moderador concede {d['turns']} turnos más a cada agente."
+        return f"{talk(d['discussion_id'])}: el moderador da {d['turns']} intervenciones más a cada uno."
     if kind == "round_ended":
         return f"Ronda {d['round']} terminada."
     if kind == "stalemate_detected":
-        return f"Aviso: en la ronda {d['round']} nadie cambió de postura."
+        return f"En la vuelta {d['round']} nadie cambió de idea."
     if kind == "plenary_started":
         return "\n== Pleno == (todos oyen los mismos mensajes)"
     if kind == "plenary_ended":

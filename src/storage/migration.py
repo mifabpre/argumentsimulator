@@ -110,8 +110,8 @@ def _read_legacy_briefings(
     return personas, briefings
 
 
-def migrate_legacy(layout: DataLayout, dry_run: bool = False) -> MigrationReport:
-    """Migrate every legacy situation. Idempotent: migrated situations are skipped."""
+def migrate_legacy(layout: DataLayout, dry_run: bool = False, only: str | None = None) -> MigrationReport:
+    """Migrate every legacy situation (or only ``only``). Idempotent: migrated situations are skipped."""
     report = MigrationReport(dry_run=dry_run)
     directory = layout.situations_dir
     if not directory.is_dir():
@@ -125,6 +125,8 @@ def migrate_legacy(layout: DataLayout, dry_run: bool = False) -> MigrationReport
             report.warnings.append(f"se omite la carpeta '{folder.name}': nombre no válido (no se renombra)")
             continue
         if (folder / "situation.json").is_file():
+            continue
+        if only is not None and slug != only:
             continue
 
         item = SituationMigration(slug=slug)

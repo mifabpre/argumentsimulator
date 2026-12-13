@@ -517,9 +517,11 @@ def test_friendly_text_has_no_technical_words_and_keeps_the_details(code: str) -
     assert message.next_step == "Pide ayuda a quien te lo instaló." and message.details == "RAW"
 
 
-def test_an_error_without_a_code_keeps_its_own_text() -> None:
+def test_an_error_without_a_code_and_without_plain_text_gets_the_generic_sentence() -> None:
     message = friendly(AppError("Algo pasó."))
-    assert message.text == "Algo pasó." and message.next_step == ""
+    assert message.text == "Algo salió mal. Lo que ya estaba guardado se conserva."
+    assert message.next_step == "Pulsa Enter para seguir. Si se repite, pide ayuda a quien te lo instaló."
+    assert message.details == "Algo pasó."
 
 
 def test_the_screen_shows_the_friendly_text_and_d_the_technical_one(data_root: Path) -> None:
@@ -600,11 +602,11 @@ def test_the_settings_form_changes_the_editor_and_runs_the_assistant(
 def test_the_settings_form_opens_the_folder_with_the_system_command(
     data_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from src.ui.tui import tools
+    from src.ui.tui import files, tools
 
     calls: list[list[str]] = []
-    monkeypatch.setattr(tools.subprocess, "run", lambda cmd, **kw: calls.append(list(cmd)))
-    monkeypatch.setattr(tools.shutil, "which", lambda name: "/x/" + name)
+    monkeypatch.setattr(files.subprocess, "run", lambda cmd, **kw: calls.append(list(cmd)))
+    monkeypatch.setattr(files.shutil, "which", lambda name: "/x/" + name)
     ctx, _ = make_ctx(["3", "b"])
     tools.show_settings(ctx)
     assert len(calls) == 1 and str(data_root) in calls[0][-1]

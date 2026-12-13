@@ -84,11 +84,12 @@ class PlainRenderer:
     def __init__(self, out: Callable[[str], None] = print):
         self.out = out
         self.names: dict[str, str] = {}
+        self.pairs: dict[str, tuple[str, str]] = {}
 
     def show(self, event: Event) -> None:
         if event.type.value == "debate_started":
             self.names = event_names([event])
-        line = describe_event(event, self.names)
+        line = describe_event(event, self.names, self.pairs)
         if line is None:
             return
         kind = event.type.value

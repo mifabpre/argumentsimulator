@@ -34,13 +34,17 @@ class PersonaStore:
         if not target.is_file():
             raise NotFound(
                 f"El personaje '{slug}' no existe en {self.layout.cast_dir}. "
-                "Genéralo con 'cast generate' o créalo con 'cast create'."
+                "Genéralo con 'cast generate' o créalo con 'cast create'.",
+                code="persona_not_found",
+                params={"slug": slug},
             )
         check = self._read(target)
         if check.persona.slug != slug:
             raise InvalidInput(
                 f"El archivo {target.name} declara el identificador '{check.persona.slug}'; "
-                "debe coincidir con el nombre del archivo."
+                "debe coincidir con el nombre del archivo.",
+                code="damaged_file",
+                params={"slug": slug},
             )
         return check
 
@@ -56,7 +60,7 @@ class PersonaStore:
                 check = self._read(target)
                 validate_slug(check.persona.slug)
                 if check.persona.slug != target.stem:
-                    raise InvalidInput("el identificador no coincide con el nombre del archivo")
+                    raise InvalidInput("el identificador no coincide con el nombre del archivo", code="damaged_file")
             except (InvalidInput, ValidationError) as exc:
                 warnings.append(f"se omite {target.name}: archivo de personaje no válido ({exc})")
                 continue
@@ -77,10 +81,10 @@ class PersonaStore:
     def _read(self, target: Path) -> PersonaCheck:
         data, warning = read_json_tolerant(target)
         if warning is not None:
-            raise InvalidInput(warning)
+            raise InvalidInput(warning, code="damaged_file")
         if not isinstance(data, dict):
-            raise InvalidInput(f"{target.name} no contiene un objeto JSON de personaje.")
+            raise InvalidInput(f"{target.name} no contiene un objeto JSON de personaje.", code="damaged_file")
         try:
             return check_persona(data)
         except ValidationError as exc:
-            raise InvalidInput(f"{target.name} no es un personaje válido: {exc}") from exc
+            raise InvalidInput(f"{target.name} no es un personaje válido: {exc}", code="damaged_file") from exc

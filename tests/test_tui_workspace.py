@@ -14,15 +14,17 @@ from src.llm.fake import FakeRuntime
 from src.services import situations as situation_service
 from src.services.workspace import workspace_status
 from src.storage.situations import SituationStore
+from src.ui import texts
 from src.ui.render import workspace_panel
 from src.ui.tui.briefing_review import briefing_screen
 from src.ui.tui.cast_screen import cast_screen
+from src.ui.tui.names import agent_names
 from src.ui.tui.situation_screen import new_situation, situation_screen
 from src.ui.tui.workspace import workspace_screen
 from tests.test_service_workspace import SCENARIOS
 from tests.tui_helpers import make_ctx, screen_text
 
-LABELS = ["Situación", "Elenco", "Briefing", "Debate", "Resultado"]
+LABELS = ["Tema", "Personajes", "Preparación", "Debate", "Resultado"]
 SYMBOLS = {"hecho": "✔ hecho", "pendiente": "… pendiente", "bloqueado": "✖ bloqueado"}
 
 
@@ -42,8 +44,8 @@ def test_panel_shows_each_step_state_with_symbol_and_exactly_one_suggested_actio
         (str(i), SYMBOLS[state], label)
         for i, (state, label) in enumerate(zip(states, LABELS, strict=True), start=1)
     ]
-    assert text.count("Siguiente paso sugerido") == 1
-    assert status.next_action.label_es in text
+    assert text.count("Lo siguiente") == 1
+    assert texts.action_label(status.next_action, agent_names("s")) in text
 
 
 def test_blocked_and_pending_steps_say_why(data_root: Path, make_v2: Callable[..., Any]) -> None:
@@ -52,9 +54,10 @@ def test_blocked_and_pending_steps_say_why(data_root: Path, make_v2: Callable[..
     ctx, _ = make_ctx()
     ctx.console.print(workspace_panel(workspace_status("s")))
     text = screen_text(ctx)
-    assert "Faltan personajes en el elenco: pepe" in text
-    assert "Primero completa el elenco" in text
-    assert "Crear o generar los personajes que faltan: pepe" in text
+    assert "Falta crear a: Pepe." in text
+    assert "Primero completa los personajes." in text
+    assert "Crear los personajes que faltan: Pepe" in text
+    assert "elenco" not in text.lower() and "pepe:" not in text
 
 
 def reply(i: int = 1) -> str:
@@ -70,8 +73,8 @@ def test_enter_runs_the_suggested_action_and_the_checklist_updates(
     workspace_screen(ctx, "s")
     assert situation_service.get_private("s", "alvaro") == "Secreto nuevo de alvaro"
     text = screen_text(ctx)
-    assert "Escribir el conocimiento privado de alvaro" in text
-    assert "Escribir el conocimiento privado de pepe" in text  # the next screen moved on
+    assert "Escribir lo que solo sabe Álvaro" in text
+    assert "Escribir lo que solo sabe Pepe" in text  # the next screen moved on
 
 
 def test_enter_on_the_briefing_step_builds_with_progress(
@@ -94,7 +97,7 @@ def test_keys_1_to_5_open_the_matching_step(data_root: Path, make_v2: Callable[.
     ctx, _ = make_ctx(["1", "b", "2", "b", "3", "b", "5", "b"])
     workspace_screen(ctx, "s")
     text = screen_text(ctx)
-    assert "Paso 1 · Situación" in text and "Paso 2 · Elenco" in text and "Paso 3 · Briefing" in text
+    assert "Paso 1 · Tema" in text and "Paso 2 · Personajes" in text and "Paso 3 · Preparación" in text
     assert "todavía no tiene debates" in text
 
 
@@ -110,7 +113,7 @@ def test_tools_are_reachable_only_from_the_tools_entry_not_from_the_steps(
     workspace_screen(ctx, "s")
     text = screen_text(ctx)
     assert "Herramientas" in text  # the submenu title, opened with t
-    assert "Repetir un debate guardado" in text
+    assert "Volver a ver un debate guardado" in text
 
 
 def test_ctrl_c_in_the_workspace_goes_up_one_level_and_keeps_the_data(
@@ -126,7 +129,7 @@ def test_unknown_answers_are_rejected_without_leaving(data_root: Path, make_v2: 
     make_v2("s")
     ctx, _ = make_ctx(["zzz", "b"])
     workspace_screen(ctx, "s")
-    assert "Opción no reconocida" in screen_text(ctx)
+    assert "No entendí esa opción" in screen_text(ctx)
 
 
 # --- save as you go -------------------------------------------------------------------------
@@ -149,10 +152,24 @@ def test_a_new_situation_over_an_existing_one_asks_before_overwriting(
     data_root: Path, make_v2: Callable[..., Any]
 ) -> None:
     make_v2("mesa", agents=("alvaro", "pepe"))
-    ctx, reader = make_ctx(["Mesa", "n"])
+    ctx, _ = make_ctx(["Mesa", "1", KeyboardInterrupt])  # "Poner otro nombre", then Ctrl+C
     assert new_situation(ctx) is None
     assert situation_service.get("mesa").agents == ["alvaro", "pepe"]
-    assert any("ya existe" in prompt for prompt in reader.prompts)
+    text = screen_text(ctx)
+    assert "Ya tienes un tema de debate con ese nombre ('mesa'). ¿Qué quieres hacer?" in text
+    assert "1) Poner otro nombre" in text and "2) Reemplazarlo. Se reemplazan sus personajes" in text
+    assert "Sus debates guardados" in text and "se conservan." in text.replace("\n", " ")
+
+
+def test_a_new_name_after_the_clash_creates_a_new_topic_and_replace_keeps_the_debates(
+    data_root: Path, make_v2: Callable[..., Any]
+) -> None:
+    make_v2("mesa", agents=("alvaro", "pepe"))
+    ctx, _ = make_ctx(["Mesa", "1", "Mesa dos", "alvaro, pepe", ".fin", "n", "n"])
+    assert new_situation(ctx) == "mesa-dos"
+    ctx, _ = make_ctx(["Mesa", "2", "pepe", ".fin", "n", "n"])
+    assert new_situation(ctx) == "mesa"
+    assert situation_service.get("mesa").agents == ["pepe"]
 
 
 def test_replacing_an_existing_brief_asks_and_does_nothing_on_no(
@@ -163,7 +180,7 @@ def test_replacing_an_existing_brief_asks_and_does_nothing_on_no(
     workspace_screen(ctx, "s")
     store = SituationStore(__import__("src.services._common", fromlist=["x"]).resolve_layout())
     assert store.read_brief("s").strip() == "Brief original"
-    assert any("¿Reemplazarlo?" in prompt for prompt in reader.prompts)
+    assert any("Ya hay una descripción. ¿Reemplazarla?" in prompt for prompt in reader.prompts)
 
 
 def test_replacing_private_text_confirms_and_yes_replaces(

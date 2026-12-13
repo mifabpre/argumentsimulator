@@ -97,7 +97,7 @@ def test_early_end_floor_is_a_cli_option(ready_root: Path) -> None:
 def test_no_arguments_without_a_tty_opens_the_plain_start_screen(ready_root: Path) -> None:
     done = run_cli(ready_root, stdin="1\nb\nq\n")
     assert done.returncode == 0, done.stderr
-    assert "Siguiente paso sugerido" in done.stdout and "Situaciones" in done.stdout
+    assert "Lo siguiente" in done.stdout and "Temas de debate" in done.stdout
     assert "\x1b[" not in done.stdout  # no ANSI escape codes in plain mode
 
 
@@ -133,3 +133,47 @@ def test_the_old_hub_and_ui_modules_are_gone_and_main_is_a_shim() -> None:
     shim = (SRC / "main.py").read_text(encoding="utf-8")
     assert len([line for line in shim.splitlines() if line.strip()]) <= 8 and "ui.cli" in shim
     assert "ui.cli" in (ROOT / "main.py").read_text(encoding="utf-8")
+
+
+# --- the plain words of the screens (Phase 12) ---------------------------------------------------------------
+
+# The live debate command line has its own phase (a Spanish key bar); every other screen file is checked.
+_TUI_FILES = [p for p in sorted((SRC / "ui" / "tui").glob("*.py")) if p.name != "debate_screen.py"]
+
+
+def _sentences(path: Path) -> list[str]:
+    """The string constants of a module that read as screen text: no docstrings, no keys, no log lines."""
+    import ast
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    skipped: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                skipped.add(id(first.value))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in {"debug", "info", "warning", "error", "exception", "require_model"}:
+                skipped.update(id(sub) for sub in ast.walk(node))  # a log line, not screen text
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skipped and " " in node.value
+    ]
+
+
+@pytest.mark.parametrize("path", _TUI_FILES, ids=lambda p: p.name)
+def test_screen_text_uses_the_plain_words_of_the_glossary(path: Path) -> None:
+    banned = re.compile(r"\b(agentes?|participantes?|elenco|briefings?|situaci[oó]n(?:es)?)\b", re.IGNORECASE)
+    offenders = [text for text in _sentences(path) if banned.search(text)]
+    assert offenders == []
+
+
+def test_no_screen_text_promises_a_time_estimate_or_talks_about_a_code() -> None:
+    files = [*_TUI_FILES, SRC / "ui" / "texts.py", SRC / "ui" / "input.py", SRC / "ui" / "progress.py"]
+    offenders: list[str] = []
+    for path in files:
+        for text in _sentences(path):
+            if re.search(r"\d+ minutos?", text) or re.search(r"\bc[oó]digo\b", text, re.IGNORECASE):
+                offenders.append(f"{path.name}: {text}")
+    assert offenders == []

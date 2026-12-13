@@ -25,7 +25,7 @@ def slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_only.lower()).strip("-")
     slug = slug[:MAX_SLUG_LENGTH].strip("-")
     if not slug:
-        raise InvalidInput("El nombre no contiene ningún carácter válido (letras o números).")
+        raise InvalidInput("El nombre no contiene ningún carácter válido (letras o números).", code="invalid_slug")
     return slug
 
 
@@ -33,7 +33,7 @@ def slug_from_input(raw: str) -> str:
     """Turn a typed name into a valid slug. Path-like input is rejected, not folded."""
     text = str(raw).strip()
     if any(ch in text for ch in "/\\:") or ".." in text:
-        raise InvalidInput(f"Nombre no válido: {raw!r}. No puede contener '/', '\\', ':' ni '..'.")
+        raise InvalidInput(f"Nombre no válido: {raw!r}. No puede contener '/', '\\', ':' ni '..'.", code="invalid_slug")
     return validate_slug(slugify(text))
 
 
@@ -42,10 +42,13 @@ def validate_slug(value: str) -> str:
     if not isinstance(value, str) or not _SLUG_RE.fullmatch(value):
         raise InvalidInput(
             f"Identificador no válido: {value!r}. Usa solo minúsculas, números y guiones "
-            f"(entre 1 y {MAX_SLUG_LENGTH} caracteres, sin barras ni '..')."
+            f"(entre 1 y {MAX_SLUG_LENGTH} caracteres, sin barras ni '..').",
+            code="invalid_slug",
         )
     if value in _RESERVED:
-        raise InvalidInput(f"Identificador no válido: '{value}' es un nombre reservado del sistema.")
+        raise InvalidInput(
+            f"Identificador no válido: '{value}' es un nombre reservado del sistema.", code="invalid_slug"
+        )
     return value
 
 
@@ -56,14 +59,14 @@ _DEBATE_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{0,79}$")
 def validate_run_id(value: str) -> str:
     """Return ``value`` when it is a run id such as ``r001`` or ``r000-legacy``."""
     if not isinstance(value, str) or not _RUN_ID_RE.fullmatch(value):
-        raise InvalidInput(f"Identificador de ejecución no válido: {value!r}.")
+        raise InvalidInput(f"Identificador de ejecución no válido: {value!r}.", code="invalid_slug")
     return value
 
 
 def validate_debate_id(value: str) -> str:
     """Return ``value`` when it is a safe debate id."""
     if not isinstance(value, str) or not _DEBATE_ID_RE.fullmatch(value):
-        raise InvalidInput(f"Identificador de debate no válido: {value!r}.")
+        raise InvalidInput(f"Identificador de debate no válido: {value!r}.", code="invalid_slug")
     return value
 
 

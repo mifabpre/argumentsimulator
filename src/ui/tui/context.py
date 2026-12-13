@@ -14,9 +14,11 @@ from rich.console import Console
 from ...config import load_config
 from ...errors import AppError
 from ...services.model_check import HealthMonitor, TrackedRuntime
+from ...storage.migration import migrate_legacy
 from ...storage.paths import DataLayout
+from ...storage.personas import PersonaStore
 from .. import console as ui_console
-from ..friendly import friendly
+from ..friendly import ACTION_MIGRATE, friendly
 from ..input import Cancelled, EndOfInput, Prompter
 from ..progress import ServiceProgress
 
@@ -56,6 +58,8 @@ class Context:
     trial_runtime_factory: Callable[[str], Any] | None = None
     # Failed briefings per (situation, agent) in this session: the second failure gets another text.
     briefing_failures: dict[tuple[str, str], int] = field(default_factory=dict)
+    # Where an error asked to go next (a ``friendly.ACTION_`` value); the workspace follows it once.
+    redirect: str = ""
 
     def _tracked(self, runtime: Any) -> Any:
         if self.health is None or self.demo:
@@ -102,26 +106,66 @@ class Context:
         return ServiceProgress(self.console, **kwargs)
 
     def error(self, exc: BaseException) -> None:
-        """Show an error. ``--plain`` prints ``message_es``; the screens print a plain text."""
+        """Show an error. ``--plain`` prints ``message_es``; the screens print a plain text and a next step."""
         message = exc.message_es if isinstance(exc, AppError) else str(exc)
-        plain_message = None if self.plain else friendly(exc)
-        if plain_message is None or not plain_message.next_step:
+        if self.plain:
             ui_console.error(self.console, message)
             return
-        ui_console.error(self.console, plain_message.text)
-        self.say(plain_message.next_step)
-        self.offer_details([plain_message.details, message, f"Registro: {DataLayout(load_config().data_root).logs_dir / 'argsim.log'}"])
+        shown = friendly(exc, self._names_for(exc))
+        ui_console.error(self.console, shown.text)
+        self.say(shown.next_step)
+        pressed_enter = self.offer_details(
+            [shown.details, message, f"Registro: {DataLayout(load_config().data_root).logs_dir / 'argsim.log'}"]
+        )
+        if pressed_enter:  # Ctrl+C or the end of the input is not a yes: nothing runs
+            self._follow(shown.action, exc)
 
-    def offer_details(self, lines: list[str]) -> None:
-        """Wait for Enter; the key D prints the technical lines first."""
+    def _names_for(self, exc: BaseException) -> dict[str, str]:
+        """Display names for the characters an error talks about (the slugs it carries in ``params``)."""
+        agents = exc.params.get("agents", []) if isinstance(exc, AppError) else []
+        if not agents:
+            return {}
+        store = PersonaStore(DataLayout(load_config().data_root))
+        names: dict[str, str] = {}
+        for agent in agents:
+            try:
+                names[agent] = store.load(agent).persona.name
+            except AppError:
+                continue
+        return names
+
+    def _follow(self, action: str, exc: BaseException | None = None) -> None:
+        """What Enter does after the message: fix old data now, or ask the workspace to go on."""
+        if action == ACTION_MIGRATE:
+            slug = exc.params.get("slug") if isinstance(exc, AppError) else None
+            try:
+                report = migrate_legacy(DataLayout(load_config().data_root), dry_run=False, only=slug)
+            except AppError as failure:
+                self.error(failure)
+                return
+            if not report.migrated:
+                self.say("No había nada que arreglar.")
+            elif slug:
+                self.say("Listo. Se arregló el tema. No se borró nada.")
+            else:
+                self.say("Listo. Se arreglaron todos los temas guardados con una versión anterior. No se borró nada.")
+        elif action:
+            self.redirect = action
+
+    def offer_details(self, lines: list[str]) -> bool:
+        """Wait for Enter; the key D prints the technical lines first.
+
+        Returns True when the user answered (Enter or D), False after Ctrl+C or the end of the input.
+        """
         try:
             answer = self.prompter.read(f"{DETAILS_PROMPT}: ")
         except (Cancelled, EndOfInput):
-            return
+            return False
         if answer.strip().lower() == "d":
             for line in lines:
                 if line:
                     self.say(line)
+        return True
 
     def demo_banner(self) -> None:
         """Print the demo notice (nothing when not in demo mode)."""

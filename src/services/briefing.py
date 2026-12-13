@@ -133,7 +133,9 @@ def _load_personas_for_run(personas: PersonaStore, agents: list[str]) -> dict[st
     if missing:
         raise NotFound(
             "Faltan personajes en el cast para: " + ", ".join(missing)
-            + ". Créalos o genéralos antes de preparar los briefings."
+            + ". Créalos o genéralos antes de preparar los briefings.",
+            code="persona_not_found",
+            params={"agents": missing},
         )
     return loaded
 
@@ -296,7 +298,11 @@ def review_get(situation_slug: str, agent: str, layout: DataLayout | None = None
     agent = validate_slug(agent)
     briefing = load_current_briefings(situation_slug, layout).briefings.get(agent)
     if briefing is None:
-        raise NotFound(f"No hay briefing de '{agent}' en la situación '{situation_slug}'.")
+        raise NotFound(
+            f"No hay briefing de '{agent}' en la situación '{situation_slug}'.",
+            code="briefing_not_found",
+            params={"agents": [agent]},
+        )
     return briefing
 
 
@@ -316,7 +322,11 @@ def review_update(
     _, briefing_set = _current_set(layout, situation_slug)
     briefing = briefing_set.briefings.get(agent)
     if briefing is None:
-        raise NotFound(f"No hay briefing de '{agent}' en la situación '{situation_slug}'.")
+        raise NotFound(
+            f"No hay briefing de '{agent}' en la situación '{situation_slug}'.",
+            code="briefing_not_found",
+            params={"agents": [agent]},
+        )
 
     updates: dict[str, object] = {}
     sources = dict(briefing.sources)
@@ -345,7 +355,8 @@ def review_update(
     if not updated.opinion or updated.initial_stance is None or updated.initial_confidence is None:
         raise InvalidInput(
             "El briefing sigue incompleto: hace falta opinión, postura y confianza "
-            "(edita los tres campos para repararlo)."
+            "(edita los tres campos para repararlo).",
+            code="briefing_incomplete",
         )
     updated.sources = sources
     updated.status = "ok"
@@ -364,10 +375,16 @@ def accept(situation_slug: str, agent: str, layout: DataLayout | None = None) ->
     _, briefing_set = _current_set(layout, situation_slug)
     briefing = briefing_set.briefings.get(agent)
     if briefing is None:
-        raise NotFound(f"No hay briefing de '{agent}' en la situación '{situation_slug}'.")
+        raise NotFound(
+            f"No hay briefing de '{agent}' en la situación '{situation_slug}'.",
+            code="briefing_not_found",
+            params={"agents": [agent]},
+        )
     if not briefing.ok:
         raise InvalidInput(
-            f"El briefing de '{agent}' falló y no se puede aceptar. Regenéralo o edítalo."
+            f"El briefing de '{agent}' falló y no se puede aceptar. Regenéralo o edítalo.",
+            code="briefing_failed",
+            params={"agents": [agent]},
         )
     briefing.reviewed = True
     RunStore(layout).save_briefings(situation_slug, briefing_set)
@@ -408,7 +425,9 @@ def require_ready_for_debate(situation_slug: str, layout: DataLayout | None = No
             parts.append("sin briefing: " + ", ".join(missing))
         raise InvalidInput(
             f"No se puede iniciar el debate de '{situation_slug}' ({'; '.join(parts)}). "
-            f"Ejecuta 'briefing build --situation {situation_slug}' para esos agentes."
+            f"Ejecuta 'briefing build --situation {situation_slug}' para esos agentes.",
+            code="briefings_not_ready",
+            params={"agents": [*failed, *missing], "slug": situation_slug},
         )
     assert found is not None
     return found

@@ -56,16 +56,24 @@ class SituationStore:
         if not target.is_file():
             if self.layout.situation_dir(slug).is_dir():
                 raise NotFound(
-                    f"La situación '{slug}' tiene el formato antiguo. Ejecuta 'migrate' para actualizarla."
+                    f"La situación '{slug}' tiene el formato antiguo. Ejecuta 'migrate' para actualizarla.",
+                    code="legacy_situation",
+                    params={"slug": slug},
                 )
-            raise NotFound(f"La situación '{slug}' no existe. Créala con 'situation init'.")
+            raise NotFound(
+                f"La situación '{slug}' no existe. Créala con 'situation init'.",
+                code="situation_not_found",
+                params={"slug": slug},
+            )
         data, warning = read_json_tolerant(target)
         if warning is not None:
-            raise InvalidInput(f"situation.json de '{slug}' está dañado: {warning}")
+            raise InvalidInput(f"situation.json de '{slug}' está dañado: {warning}", code="damaged_file", params={"slug": slug})
         try:
             return Situation.model_validate(data)
         except ValidationError as exc:
-            raise InvalidInput(f"situation.json de '{slug}' no es válido: {exc}") from exc
+            raise InvalidInput(
+                f"situation.json de '{slug}' no es válido: {exc}", code="damaged_file", params={"slug": slug}
+            ) from exc
 
     def save(self, situation: Situation) -> Path:
         situation.updated_at = utc_now_iso()
@@ -109,11 +117,13 @@ class SituationStore:
             return OverrideSet()
         data, warning = read_json_tolerant(target)
         if warning is not None:
-            raise InvalidInput(f"overrides.json de '{slug}' está dañado: {warning}")
+            raise InvalidInput(f"overrides.json de '{slug}' está dañado: {warning}", code="damaged_file", params={"slug": slug})
         try:
             return OverrideSet.model_validate(data)
         except ValidationError as exc:
-            raise InvalidInput(f"overrides.json de '{slug}' no es válido: {exc}") from exc
+            raise InvalidInput(
+                f"overrides.json de '{slug}' no es válido: {exc}", code="damaged_file", params={"slug": slug}
+            ) from exc
 
     def save_overrides(self, slug: str, overrides: OverrideSet) -> Path:
         """Empty per-agent overrides are dropped before saving."""
@@ -133,11 +143,13 @@ class SituationStore:
             return RelationSet()
         data, warning = read_json_tolerant(target)
         if warning is not None:
-            raise InvalidInput(f"relations.json de '{slug}' está dañado: {warning}")
+            raise InvalidInput(f"relations.json de '{slug}' está dañado: {warning}", code="damaged_file", params={"slug": slug})
         try:
             return RelationSet.model_validate(data)
         except ValidationError as exc:
-            raise InvalidInput(f"relations.json de '{slug}' no es válido: {exc}") from exc
+            raise InvalidInput(
+                f"relations.json de '{slug}' no es válido: {exc}", code="damaged_file", params={"slug": slug}
+            ) from exc
 
     def save_relations(self, slug: str, relations: RelationSet) -> Path:
         target = self.layout.relations_path(slug)

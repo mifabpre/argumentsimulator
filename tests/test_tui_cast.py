@@ -34,8 +34,9 @@ def test_create_from_a_description_reviews_every_value_then_saves(
     ctx, _ = make_ctx(["c", "Una jurista pausada", ".fin", "ok", "s", "b"], runtime=runtime)
     cast_screen(ctx, "s")
     text = screen_text(ctx)
-    assert "Propuesta lista: 'lucia' (aún NO guardada)" in text
-    assert "persuasibility" in text and "estilo argumental" in text  # every field is shown for review
+    assert "La IA te propone este personaje: Lucía. Todavía no está guardado." in text
+    assert "cuánto se deja convencer" in text and "cómo convence" in text  # every field is shown for review
+    assert "persuasibility" not in text and "lucia" not in text.replace("Lucía", "")
     assert saved(data_root, "lucia")["params_reviewed"] is True
     assert "lucia" in situation_service.get("s").agents
     assert runtime.closed and len(runtime.calls) == 1
@@ -59,7 +60,7 @@ def test_cancelling_the_review_saves_nothing(data_root: Path, make_v2: Callable[
     ctx, _ = make_ctx(["c", "Descripción", ".fin", "q", "b"], runtime=runtime)
     cast_screen(ctx, "s")
     assert not (data_root / "cast" / "lucia.json").exists()
-    assert "Revisión cancelada" in screen_text(ctx)
+    assert "Saliste sin guardar" in screen_text(ctx)
 
 
 def test_ctrl_c_during_the_review_cancels_without_saving(data_root: Path, make_v2: Callable[..., Any]) -> None:
@@ -86,7 +87,7 @@ def test_editing_an_existing_persona_confirms_before_overwriting(
     # edit -> alvaro -> change archetype -> ok -> "no" to the overwrite -> cancel the review
     ctx, reader = make_ctx(["e", "alvaro", "archetype", "otro", "ok", "n", "q", "b"])
     cast_screen(ctx, "s")
-    assert any("reemplaza el archivo" in prompt for prompt in reader.prompts)
+    assert any("Reemplaza lo que tenías guardado" in prompt for prompt in reader.prompts)
     assert (data_root / "cast" / "alvaro.json").read_bytes() == before
 
     ctx, _ = make_ctx(["e", "alvaro", "archetype", "otro", "ok", "s", "b"])
@@ -101,11 +102,26 @@ def test_generate_saves_unreviewed_personas_and_offers_to_add_them(
     make_v2("s")
     generated = [{**LUCIA, "slug": "uno", "name": "Uno"}, {**LUCIA, "slug": "dos", "name": "Dos"}]
     runtime = FakeRuntime({"one_shot": [json.dumps(generated)]})
-    ctx, _ = make_ctx(["g", "2", "s", "b"], runtime=runtime)
+    # Enter to start looking at them, then leave each review without saving
+    ctx, _ = make_ctx(["g", "2", "s", "", "q", "s", "q", "b"], runtime=runtime)
     cast_screen(ctx, "s")
     assert saved(data_root, "uno")["params_reviewed"] is False
     assert {"uno", "dos"} <= set(situation_service.get("s").agents)
-    assert "generando el elenco" in screen_text(ctx)
+    text = screen_text(ctx)
+    assert "La IA va a inventar 2 personajes. No cierres la ventana." in text and "creando personajes" in text
+    assert "Listo. Mira cada personaje y confirma que te gusta. Pulsa Enter para empezar." in text
+    assert "Revisa a Uno" in text and "Revisa a Dos" in text
+
+
+def test_generate_then_reviewing_each_character_marks_it_reviewed(
+    data_root: Path, make_v2: Callable[..., Any]
+) -> None:
+    make_v2("s")
+    generated = [{**LUCIA, "slug": "uno", "name": "Uno"}]
+    runtime = FakeRuntime({"one_shot": [json.dumps(generated)]})
+    ctx, _ = make_ctx(["g", "1", "s", "", "ok", "s", "b"], runtime=runtime)
+    cast_screen(ctx, "s")
+    assert saved(data_root, "uno")["params_reviewed"] is True
 
 
 def test_review_pending_lists_only_unreviewed_personas(data_root: Path, make_v2: Callable[..., Any]) -> None:
@@ -119,7 +135,7 @@ def test_review_pending_lists_only_unreviewed_personas(data_root: Path, make_v2:
     assert saved(data_root, "pepe")["params_reviewed"] is True
     ctx, _ = make_ctx(["v", "b"])
     cast_screen(ctx, "s")
-    assert "No hay personajes que revisar" in screen_text(ctx)
+    assert "No hay personajes que mirar" in screen_text(ctx)
 
 
 def test_pick_existing_personas_for_the_situation(data_root: Path, make_v2: Callable[..., Any]) -> None:
@@ -134,7 +150,7 @@ def test_the_status_table_flags_a_missing_persona(data_root: Path, make_v2: Call
     (data_root / "cast" / "pepe.json").unlink()
     ctx, _ = make_ctx(["b"])
     cast_screen(ctx, "s")
-    assert "FALTA" in screen_text(ctx)
+    assert "Falta crear este personaje." in screen_text(ctx)
 
 
 @pytest.mark.parametrize("field", ["persuasibility", "verbosity"])

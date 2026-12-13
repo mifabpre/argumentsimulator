@@ -121,7 +121,7 @@ def test_tui_duplicate_changes_a_value_and_the_review_save_marks_it_reviewed(
     ctx, _ = make_ctx(["d", "pepe", "Pepe Terco", "persuasibility", "2", "ok", "s", "b"])
     cast_screen(ctx, "s")
     text = screen_text(ctx)
-    assert "Copia de 'pepe': cambia lo que quieras antes de guardar" in text
+    assert "Haz una copia de Pepe y cambia lo que quieras." in text
     saved = json.loads((real_cast / "pepe-terco.json").read_text(encoding="utf-8"))
     assert saved["persuasibility"] == 2 and saved["params_reviewed"] is True and saved["cloned_from"] == "pepe"
     assert "pepe-terco" in situation_service.get("s").agents
@@ -276,7 +276,7 @@ def test_hub_duplicates_a_situation_and_opens_its_workspace(data_root: Path, mak
     ctx, _ = make_ctx(["d", "s", "Copia s", "n", "b", "q"])
     assert run_tui(ctx) == 0
     text = screen_text(ctx)
-    assert "Copia 'copia-s' creada sin ejecuciones ni debates. Genera los briefings en el paso 3." in text
+    assert "La copia 'Copia s' está lista, sin debates ni preparación." in text
     assert situation_service.get("copia-s").duplicated_from == "s"
 
 
@@ -359,4 +359,4 @@ def test_the_review_messages_use_the_current_draft_slug(
     from src.ui.tui.cast_screen import review_persona
 
     assert review_persona(ctx, draft, existing=False, allow_overwrite=False) is False
-    assert "El personaje 'pepe-terco' ya existe: no se sobrescribe" in screen_text(ctx)
+    assert "Ya existe un personaje llamado Pepe Terco. No se reemplaza." in screen_text(ctx)

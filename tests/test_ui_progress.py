@@ -62,7 +62,7 @@ def test_service_progress_reports_overrides_and_failures() -> None:
         progress(1, 2, "ana", "override")
         progress(2, 2, "bruno", "failed")
     text = console.export_text()
-    assert "sin llamada al modelo" in text and "[2/2] bruno: falló" in text
+    assert "[1/2] ana: lo decidiste tú, no hace falta pensar" in text and "[2/2] bruno: no pudo" in text
 
 
 def test_llm_status_on_a_pipe_prints_two_lines() -> None:

@@ -12,6 +12,8 @@ from rich.live import Live
 from rich.spinner import Spinner
 from rich.text import Text
 
+from . import texts
+
 Clock = Callable[[], float]
 
 
@@ -87,6 +89,7 @@ class ServiceProgress:
         self._clock = clock
         self._plain = plain
         self._open: Any = None
+        self._calm_shown = False
         self.lines: list[str] = []
 
     def __enter__(self) -> ServiceProgress:
@@ -108,13 +111,16 @@ class ServiceProgress:
         self.close()
         text = self.label_for(index, total, label)
         if phase == "start":
+            if not self._calm_shown:  # one calm line per job, never a time estimate (R-TXT-6)
+                self._calm_shown = True
+                self.console.print(texts.PROGRESS_CALM_LINE, markup=False)
             self.lines.append(text)
             manager = llm_status(self.console, text, self._clock, self._plain)
             manager.__enter__()
             self._open = manager
         elif phase == "override":
             name = self.names.get(label, label)
-            self.console.print(f"[{index}/{total}] {name}: todo fijado por el usuario (sin llamada al modelo)", markup=False)
+            self.console.print(f"[{index}/{total}] {name}: lo decidiste tú, no hace falta pensar", markup=False)
         elif phase == "failed":
             name = self.names.get(label, label)
-            self.console.print(f"[{index}/{total}] {name}: falló", markup=False, style="warn")
+            self.console.print(f"[{index}/{total}] {name}: no pudo", markup=False, style="warn")

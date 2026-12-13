@@ -235,7 +235,7 @@ def test_the_screen_exits_by_itself_when_the_debate_finishes() -> None:
         assert run_in_thread(screen) == "completed"
     screen.summary()
     text = screen_text(ctx)
-    assert "Resultado oficial: empate" in text and "Votos" in text
+    assert "Hubo empate." in text and "Cómo votó cada uno" in text
     assert screen.view.finished and screen.view.state == "terminado"
 
 

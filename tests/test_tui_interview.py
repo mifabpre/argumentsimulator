@@ -36,11 +36,11 @@ def test_option_i_of_the_cast_step_interviews_an_agent_and_saves_nothing(
     cast_screen(ctx, "s")
 
     text = screen_text(ctx)
-    assert "Entrevista de prueba: no cuenta como debate" in text
-    assert "Respuesta de Pepe." in text and "Longitud: 18 /" in text
-    assert "⚑ línea roja 2:" in text
-    assert "Línea roja 1" in text and "persuasibilidad" in text
-    assert any("contexto de la situación" in prompt for prompt in reader.prompts)
+    assert "Pregúntale lo que quieras para ver cómo responde. Esto no es un debate y no se guarda." in text
+    assert "Respuesta de Pepe." in text and "Respuesta de 18 letras (máximo" in text
+    assert "⚑ Dijo algo que no acepta:" in text
+    assert "No acepta 1" in text and "cuánto se deja convencer" in text
+    assert any("¿Quieres que conozca el tema y sus secretos?" in prompt for prompt in reader.prompts)
     assert runtime.closed and len(runtime.calls) == 2
     assert (data_root / "cast" / "pepe.json").read_bytes() == before
     assert not (data_root / "interviews").exists()
@@ -62,7 +62,7 @@ def test_edit_a_field_and_ask_again_uses_a_new_session_and_the_edited_draft(
     prompts_sent = [prompt for _, prompt in runtime.calls]
     assert "Persuasibilidad 3/10" in prompts_sent[0] and "Persuasibilidad 2/10" in prompts_sent[2]
     assert len(runtime.calls) == 4
-    assert any("Has cambiado el personaje" in prompt for prompt in reader.prompts)
+    assert any("Cambiaste al personaje" in prompt for prompt in reader.prompts)
     assert (data_root / "cast" / "pepe.json").read_bytes() == before  # answered "n": not saved
 
 
@@ -86,7 +86,7 @@ def test_save_log_only_when_the_user_picks_g(make_v2: Any, data_root: Path) -> N
     ctx, _ = make_ctx(["i", "pepe", "", "¿Hola?", "", "g", "b", "b"], runtime=runtime)
     cast_screen(ctx, "s")
     logs = list((data_root / "interviews" / "pepe").glob("*.json"))
-    assert len(logs) == 1 and "Registro guardado" in screen_text(ctx)
+    assert len(logs) == 1 and "Guardé esta conversación de prueba." in screen_text(ctx)
 
 
 def test_the_persona_editor_command_entrevista_runs_the_interview_without_saving(
@@ -100,7 +100,7 @@ def test_the_persona_editor_command_entrevista_runs_the_interview_without_saving
     saved = review_persona(ctx, draft, existing=True)
 
     assert saved is False and "Probando." in screen_text(ctx)
-    assert not any("contexto de la situación" in prompt for prompt in reader.prompts)  # tools menu: no situation
+    assert not any("conozca el tema" in prompt for prompt in reader.prompts)  # tools menu: no situation
     assert (real_cast / "pepe.json").read_bytes() == before
     assert not (data_root / "interviews").exists()
 
@@ -123,7 +123,7 @@ def test_a_failed_interview_shows_the_error_and_the_menu_still_works(real_cast: 
     runtime = FakeRuntime({LABEL: ["listo", "prosa", "prosa"]})
     ctx, _ = make_ctx(["¿Hola?", "", "g", "b"], runtime=runtime)
     interview_screen(ctx, draft)
-    assert "Sin respuesta" in screen_text(ctx)
+    assert "No respondió." in screen_text(ctx)
     logs = list((data_root / "interviews" / "pepe").glob("*.json"))  # g saves the failure too, as asked
     assert len(logs) == 1 and json.loads(logs[0].read_text(encoding="utf-8"))["answers"][0]["status"] == "failed"
 

@@ -174,7 +174,7 @@ def test_new_situation_from_template_in_the_tui(
     # n, plantilla, reunion, name, role 1 = alvaro, role 2 = pepe, roles 3-4 skipped,
     # brief block (editor-less) with the gaps filled, no private text, then leave.
     answers = ["n", "plantilla", "reunion", "Mesa Z", "alvaro", "pepe", "", "",
-               "Brief ya relleno.", ".fin", "n", "n", "b", "q"]
+               "2", "Brief ya relleno.", ".fin", "n", "n", "b", "q"]
     ctx, _ = make_ctx(answers)
     assert run_tui(ctx) == 0
     situation = situation_service.get("mesa-z")
@@ -189,7 +189,7 @@ def test_a_template_flow_with_fewer_than_two_agents_creates_nothing(
 ) -> None:
     ctx, _ = make_ctx(["n", "plantilla", "juicio", "Caso", "alvaro", "", "", "", "q"])
     assert run_tui(ctx) == 0
-    assert "al menos 2 agentes" in screen_text(ctx)
+    assert "Necesitas al menos 2 personajes." in screen_text(ctx)
     assert situation_service.list_situations() == []
 
 
@@ -218,10 +218,9 @@ def test_an_unknown_or_repeated_pick_is_explained_and_asked_again(
     data_root: Path, real_cast: Path
 ) -> None:
     answers = ["n", "plantilla", "reunion", "Mesa Y", "zzz-no-existe", "alvaro", "alvaro", "pepe", "", "",
-               "Brief ya relleno.", ".fin", "n", "n", "b", "q"]
+               "2", "Brief ya relleno.", ".fin", "n", "n", "b", "q"]
     ctx, _ = make_ctx(answers)
     assert run_tui(ctx) == 0
     text = screen_text(ctx)
-    assert "no existe en el elenco" in text
-    assert "ya elegido" in text
+    assert text.count("No entendí esa opción") == 2  # an unknown name, and a character already chosen
     assert situation_service.get("mesa-y").agents == ["alvaro", "pepe"]

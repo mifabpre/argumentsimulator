@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from pathlib import Path
 
 from ...config import load_config
-from ...platform_support import open_folder_command, system_name
 from ...services import cast as cast_service
 from ...services import debates as debate_service
 from ...services import situations as situation_service
@@ -15,63 +12,84 @@ from ...services.workspace import workspace_status
 from ...storage.migration import migrate_legacy
 from ...storage.paths import DataLayout
 from ...storage.settings import SettingsStore
+from .. import texts
 from ..input import Cancelled, resolve_editor
 from ..render import persona_table
 from .cast_screen import duplicate_flow, edit_flow
 from .compare_screen import compare_flow
 from .context import Context, guarded
+from .files import open_folder
+from .names import agent_names, plain_warnings
 from .replay_screen import replay_screen
 from .setup_screen import model_setup, setup_assistant
 from .situation_screen import duplicate_situation, list_templates
 
 
+def _topic_titles() -> dict[str, str]:
+    """Slug to the title the user typed, for every topic that can be read."""
+    titles: dict[str, str] = {}
+    for situation in situation_service.list_situations():
+        titles[situation.slug] = situation.title or texts.display_name(situation.slug)
+    return titles
+
+
 def list_personas(ctx: Context) -> None:
     listings, warnings = cast_service.list_personas()
-    for warning in warnings:
+    for warning in plain_warnings(warnings):
         ctx.prompter.warn(warning)
     if not listings:
-        ctx.say("El elenco está vacío.")
+        ctx.say("Todavía no tienes personajes.")
         return
-    rows = [
-        (
-            item.persona.slug, item.persona.name, item.persona.archetype,
-            ("" if item.reviewed else "sin revisar") + (f" · usado en {', '.join(item.used_by)}" if item.used_by else ""),
-        )
-        for item in listings
-    ]
+    titles = _topic_titles()
+    rows = []
+    for item in listings:
+        tags = [] if item.reviewed else ["falta mirarlo"]
+        if item.used_by:
+            tags.append("en: " + ", ".join(titles.get(slug, texts.display_name(slug)) for slug in item.used_by))
+        rows.append((item.persona.slug, item.persona.name, item.persona.archetype, " · ".join(tags)))
     ctx.console.print(persona_table(rows))
 
 
 def list_situations(ctx: Context) -> None:
     situations = situation_service.list_situations()
     if not situations:
-        ctx.say("No hay situaciones.")
+        ctx.say("Todavía no tienes temas de debate.")
         return
     for situation in situations:
+        title = situation.title or texts.display_name(situation.slug)
         try:
-            done = workspace_status(situation.slug).done_count
-            ctx.say(f"  {situation.slug}  {situation.title}  ({done}/5 pasos)")
-        except Exception:  # a damaged situation must not break the list
-            ctx.say(f"  {situation.slug}  {situation.title}  (no se pudo leer)")
+            status = workspace_status(situation.slug)
+            if status.done_count == len(status.steps):
+                ctx.say(f"  {title} · todo listo")
+            else:
+                names = agent_names(situation.slug)
+                ctx.say(f"  {title} · te falta: {texts.short_action(status.next_action, names)}")
+        except Exception:  # a damaged topic must not break the list
+            ctx.say(f"  {title} · no se pudo leer este tema")
 
 
 def list_debates(ctx: Context) -> list:
     summaries = debate_service.list_debates()
     if not summaries:
-        ctx.say("No hay debates guardados.")
+        ctx.say("Todavía no hay debates guardados.")
+    titles = _topic_titles()
     for item in summaries:
-        tag = "  (formato antiguo)" if item.legacy else ""
-        ctx.say(f"  {item.ref}  [{item.situation}]  {item.status_es} · {item.outcome}{tag}")
+        topic = titles.get(item.situation, texts.display_name(item.situation))
+        ctx.say("  " + texts.debate_choice_label(item, topic))
     return summaries
 
 
 def replay_any(ctx: Context) -> None:
     summaries = debate_service.list_debates()
     if not summaries:
-        ctx.say("No hay debates guardados.")
+        ctx.say("Todavía no hay debates guardados.")
         return
-    options = [(s.ref, f"{s.ref}  [{s.situation}] {s.status_es} · {s.outcome}") for s in reversed(summaries)]
-    ref = ctx.prompter.choose("¿Qué debate repites?", options)
+    titles = _topic_titles()
+    options = [
+        (s.ref, texts.debate_choice_label(s, titles.get(s.situation, texts.display_name(s.situation))))
+        for s in reversed(summaries)
+    ]
+    ref = ctx.prompter.choose("¿Qué debate quieres volver a ver?", options)
     summary = next(s for s in summaries if s.ref == ref)
     replay_screen(ctx, ref, None if summary.legacy else summary.situation)
 
@@ -80,13 +98,15 @@ def run_migration(ctx: Context) -> None:
     layout = DataLayout(load_config().data_root)
     plan = migrate_legacy(layout, dry_run=True)
     if not plan.migrated:
-        ctx.say("No hay situaciones antiguas que migrar.")
+        ctx.say("No hay temas guardados con una versión anterior.")
         return
+    titles = _topic_titles()
     for item in plan.migrated:
-        ctx.say(f"Situación '{item.slug}': se añadirían {len(item.files)} archivo(s) nuevo(s); los antiguos no se tocan.")
-    if ctx.prompter.confirm("¿Migrar ahora?"):
+        name = titles.get(item.slug, texts.display_name(item.slug))
+        ctx.say(f"El tema '{name}' se guardó con una versión anterior. Se arregla sin borrar nada.")
+    if ctx.prompter.confirm("¿Arreglarlos ahora?"):
         report = migrate_legacy(layout, dry_run=False)
-        ctx.say(f"{len(report.migrated)} situación(es) migrada(s).")
+        ctx.say(f"Arreglé {len(report.migrated)} tema(s).")
 
 
 def _editor_label() -> str:
@@ -115,17 +135,6 @@ def _change_editor(ctx: Context, store: SettingsStore) -> None:
         settings.editor = ctx.prompter.ask_line("Comando del programa").strip()
     store.save(settings)
     ctx.say("Guardado.")
-
-
-def _open_data_folder(ctx: Context, folder: Path) -> None:
-    command = open_folder_command(system_name(), folder, shutil.which)
-    if command is None:
-        ctx.say(f"No pude abrir la carpeta desde aquí. Está en: {folder}")
-        return
-    try:
-        subprocess.run(command, check=False)
-    except OSError:
-        ctx.say(f"No pude abrir la carpeta desde aquí. Está en: {folder}")
 
 
 def show_advanced_settings(ctx: Context) -> None:
@@ -159,7 +168,7 @@ def show_settings(ctx: Context) -> None:
         elif choice == "editor":
             guarded(ctx, lambda: _change_editor(ctx, store))  # noqa: B023
         elif choice == "folder":
-            _open_data_folder(ctx, config.data_root)
+            open_folder(ctx, config.data_root)
         elif choice == "advanced":
             show_advanced_settings(ctx)
         else:
@@ -167,22 +176,30 @@ def show_settings(ctx: Context) -> None:
 
 
 def tools_menu(ctx: Context) -> None:
+    ctx.redirect = ""
+    try:
+        _tools_loop(ctx)
+    finally:
+        ctx.redirect = ""
+
+
+def _tools_loop(ctx: Context) -> None:
     while True:
         try:
             choice = ctx.prompter.choose(
                 "Herramientas",
                 [
-                    ("personajes", "Ver los personajes del elenco"),
-                    ("editar", "Editar un personaje"),
-                    ("duplicarp", "Duplicar un personaje"),
-                    ("situaciones", "Ver todas las situaciones"),
-                    ("duplicars", "Duplicar una situación"),
-                    ("debates", "Ver todos los debates (incluidos los antiguos)"),
-                    ("repetir", "Repetir un debate guardado"),
+                    ("personajes", "Ver mis personajes"),
+                    ("editar", "Cambiar un personaje"),
+                    ("duplicarp", "Hacer una copia de un personaje"),
+                    ("situaciones", "Ver todos mis temas de debate"),
+                    ("duplicars", "Hacer una copia de un tema"),
+                    ("debates", "Ver todos los debates (también los guardados con una versión anterior)"),
+                    ("repetir", "Volver a ver un debate guardado"),
                     ("comparar", "Comparar dos debates"),
-                    ("plantillas", "Ver plantillas de situación"),
-                    ("migrar", "Migrar situaciones antiguas"),
-                    ("ajustes", "Ajustes (modelo, editor, carpeta de datos)"),
+                    ("plantillas", "Ver los modelos de tema"),
+                    ("migrar", "Arreglar temas guardados con una versión anterior"),
+                    ("ajustes", "Ajustes (inteligencia artificial, editor, carpeta de datos)"),
                     ("asistente", "Configurar la inteligencia artificial (asistente)"),
                 ],
             )
