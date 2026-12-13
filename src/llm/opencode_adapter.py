@@ -128,8 +128,8 @@ class OpencodeRuntime:
             return
         if Opencode is None:
             raise OpencodeError(
-                "El SDK de opencode no se puede importar. Instálalo con "
-                "'.venv\\Scripts\\python.exe -m pip install opencode-py'."
+                "Falta un componente del programa (opencode-py). Vuelve a hacer la instalación "
+                "(mira LEEME.txt) o pide ayuda a quien te lo instaló."
             )
         try:
             self._ai = Opencode(

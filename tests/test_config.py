@@ -53,3 +53,81 @@ def test_editor_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     assert load_config().editor == "vi"
     monkeypatch.setenv("ARGSIM_EDITOR", "mine")
     assert load_config().editor == "mine"
+
+
+# --- settings.json (Phase 10) -----------------------------------------------------------------------
+
+
+def test_a_missing_settings_file_gives_the_defaults(tmp_path: Path) -> None:
+    from src.config import UserSettings, load_settings, settings_path
+
+    assert settings_path(tmp_path) == tmp_path / "settings.json"
+    assert load_settings(tmp_path) == UserSettings()
+    assert UserSettings().schema_version == 1
+
+
+def test_a_damaged_settings_file_gives_the_defaults_and_a_log_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from src.config import UserSettings, load_settings
+
+    (tmp_path / "settings.json").write_text("{not json", encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        assert load_settings(tmp_path) == UserSettings()
+    assert any("Damaged settings file" in record.getMessage() for record in caplog.records)
+    (tmp_path / "settings.json").write_text('["a list"]', encoding="utf-8")
+    assert load_settings(tmp_path) == UserSettings()
+
+
+def test_unknown_settings_fields_survive_a_load_and_a_save(tmp_path: Path) -> None:
+    import json
+
+    from src.config import load_settings, save_settings
+
+    (tmp_path / "settings.json").write_text(
+        json.dumps({"schema_version": 1, "model": "a/b", "future_field": {"x": 1}}), encoding="utf-8"
+    )
+    settings = load_settings(tmp_path)
+    assert settings.model == "a/b"
+    settings.editor = "myedit"
+    save_settings(tmp_path, settings)
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["future_field"] == {"x": 1} and saved["editor"] == "myedit" and saved["model"] == "a/b"
+
+
+def test_the_settings_file_sits_between_the_environment_and_the_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src.config import UserSettings, save_settings
+
+    monkeypatch.setenv("ARGSIM_HOME", str(tmp_path))
+    monkeypatch.delenv("OPENCODE_MODEL", raising=False)
+    save_settings(tmp_path, UserSettings(model="file/model"))
+    assert load_config().model == "file/model"  # file > default
+    monkeypatch.setenv("OPENCODE_MODEL", "env/model")
+    assert load_config().model == "env/model"  # env > file
+    assert load_config({"model": "flag/model"}).model == "flag/model"  # flag > env
+    # The file is read at call time.
+    save_settings(tmp_path, UserSettings(model="later/model"))
+    monkeypatch.delenv("OPENCODE_MODEL")
+    assert load_config().model == "later/model"
+
+
+def test_editor_order_is_env_then_settings_then_visual_then_editor(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src.config import UserSettings, save_settings
+
+    monkeypatch.setenv("ARGSIM_HOME", str(tmp_path))
+    monkeypatch.delenv("ARGSIM_EDITOR")  # the suite sets it to "none"
+    monkeypatch.setenv("EDITOR", "from-editor")
+    assert load_config().editor == "from-editor"
+    monkeypatch.setenv("VISUAL", "from-visual")
+    assert load_config().editor == "from-visual"
+    save_settings(tmp_path, UserSettings(editor="from-settings"))
+    assert load_config().editor == "from-settings"
+    monkeypatch.setenv("ARGSIM_EDITOR", "from-env")
+    assert load_config().editor == "from-env"
+    assert load_config({"editor": "from-flag"}).editor == "from-flag"
+    monkeypatch.setenv("ARGSIM_EDITOR", "none")
+    assert load_config().editor == "none"

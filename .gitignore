@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-simulador/
 .pytest_cache/
 *.egg-info/
 
@@ -17,3 +18,6 @@ tmp/
 logs/
 interviews/
 !src/templates/situations/
+
+# User settings (per installation, never holds a secret)
+/settings.json

@@ -52,4 +52,4 @@ def test_a_non_import_error_propagates() -> None:
 def test_an_import_error_gives_the_friendly_message_at_start() -> None:
     out = _run("missing")
     assert "IMPORTED None" in out
-    assert "El SDK de opencode no se puede importar" in out
+    assert "Falta un componente del programa (opencode-py)" in out and "LEEME.txt" in out

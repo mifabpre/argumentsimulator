@@ -135,12 +135,13 @@ def test_multiline_falls_back_when_the_editor_cannot_start(
 
 
 def test_python_scripts_run_with_the_current_interpreter(tmp_path: Path) -> None:
+    from src.platform_support import EditorCommand
     from src.ui.input import run_editor
 
     script = tmp_path / "e.py"
     script.write_text("import sys\nopen(sys.argv[1], 'w').write(sys.executable)\n", encoding="utf-8")
     target = tmp_path / "f.txt"
-    assert run_editor(str(script), target) == 0
+    assert run_editor(EditorCommand(argv=[str(script)]), target) == 0
     assert target.read_text() == sys.executable
 
 
@@ -237,11 +238,149 @@ def test_the_tui_builds_its_prompter_without_an_editor_when_plain(monkeypatch: p
 
 
 def test_notepad_is_launched_as_notepad_exe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.platform_support import EditorCommand
     from src.ui import input as ui_input
 
     calls: list[list[str]] = []
     monkeypatch.setattr(
         ui_input.subprocess, "run", lambda command, check=False: calls.append(command) or type("R", (), {"returncode": 0})()
     )
-    assert ui_input.run_editor("notepad", tmp_path / "x.md") == 0
+    assert ui_input.run_editor(EditorCommand(argv=["notepad"]), tmp_path / "x.md") == 0
     assert calls == [["notepad.exe", str(tmp_path / "x.md")]]
+
+
+# --- system editors (Phase 10) -----------------------------------------------------------------------
+
+
+def _fake_system_editor(monkeypatch: pytest.MonkeyPatch, editor, waits: bool = False):
+    from src.platform_support import EditorCommand
+    from src.ui import input as ui_input
+
+    monkeypatch.setattr(ui_input, "resolve_editor", lambda: EditorCommand(argv=["x"], waits=waits, label_es=editor))
+
+
+def test_a_system_editor_that_returns_at_once_makes_the_prompter_ask_for_enter_one_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_system_editor(monkeypatch, "TextEdit")
+    ctx, reader = make_ctx([""])
+    seen: list[Path] = []
+
+    def runner(editor, path: Path) -> int:
+        seen.append(path)
+        assert editor.waits is False
+        path.write_text(path.read_text(encoding="utf-8") + "Texto del editor\n", encoding="utf-8")
+        return 0
+
+    ctx.prompter._editor_runner = runner
+    assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "Texto del editor"
+    assert len(reader.prompts) == 1 and "pulsa Enter aquí" in reader.prompts[0]
+    text = ctx.console.export_text()
+    assert "Se abrió TextEdit. Escribe tu texto, guárdalo y vuelve a esta ventana." in text
+    assert "devolvió el control enseguida" not in text
+    assert seen[0].suffix == ".txt"
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_the_temp_file_of_a_waiting_editor_is_a_txt_file_and_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, reader, seen = stub_prompter([], "Texto\n", 0.2, monkeypatch, tmp_path)
+    assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "Texto"
+    assert seen[0].suffix == ".txt" and not seen[0].exists()
+    assert reader.prompts == []
+
+
+def test_resolve_editor_wraps_the_configured_string_and_none_gives_the_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.ui.input import resolve_editor
+
+    monkeypatch.setenv("ARGSIM_EDITOR", "myedit --wait")
+    editor = resolve_editor()
+    assert editor is not None and editor.argv == ["myedit", "--wait"] and editor.waits is True
+    monkeypatch.setenv("ARGSIM_EDITOR", "none")
+    assert resolve_editor() is None
+
+
+def test_resolve_editor_without_a_configured_editor_asks_the_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.config import AppConfig
+    from src.ui import input as ui_input
+
+    monkeypatch.setattr(ui_input, "load_config", lambda: AppConfig(editor=None))
+    monkeypatch.setattr(ui_input, "system_name", lambda: "macos")
+    monkeypatch.setattr(ui_input.shutil, "which", lambda name: "/usr/bin/open")
+    editor = ui_input.resolve_editor()
+    assert editor is not None and editor.argv == ["open", "-e"] and editor.waits is False
+    monkeypatch.setattr(ui_input, "system_name", lambda: "other")
+    assert ui_input.resolve_editor() is None
+
+
+def test_run_editor_appends_the_file_to_the_system_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.platform_support import EditorCommand
+    from src.ui import input as ui_input
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        ui_input.subprocess, "run", lambda command, check=False: calls.append(command) or type("R", (), {"returncode": 0})()
+    )
+    assert ui_input.run_editor(EditorCommand(argv=["open", "-e"], waits=False), tmp_path / "x.txt") == 0
+    assert calls == [["open", "-e", str(tmp_path / "x.txt")]]
+
+
+# --- review fixes (Phase 10) -------------------------------------------------------------------------
+
+
+def test_a_system_editor_with_no_handler_falls_back_to_the_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_system_editor(monkeypatch, "el editor de textos")
+    ctx, _ = make_ctx(["mi texto", ".fin"])
+    ctx.prompter._editor_runner = lambda editor, path: 3
+    assert ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp") == "mi texto"
+    assert "No se pudo abrir el editor de textos" in ctx.console.export_text()
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_a_waiting_editor_with_a_non_zero_exit_still_cancels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, _, _ = stub_prompter([], "x", 0.2, monkeypatch, tmp_path)
+    ctx.prompter._editor_runner = lambda editor, path: 2
+    with pytest.raises(Cancelled):
+        ctx.prompter.ask_multiline("Brief", tmp_dir=tmp_path / "tmp")
+
+
+def test_a_quoted_editor_path_with_spaces_loses_its_quotes_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.ui import input as ui_input
+
+    monkeypatch.setenv("ARGSIM_EDITOR", r'"C:\Program Files\X\x.exe" --wait')
+    monkeypatch.setattr(ui_input.os, "name", "nt")
+    editor = ui_input.resolve_editor()
+    assert editor is not None and editor.argv == [r"C:\Program Files\X\x.exe", "--wait"]
+
+
+def test_the_settings_screen_shows_the_label_and_the_configured_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.ui.tui import tools
+
+    monkeypatch.setenv("ARGSIM_EDITOR", "myedit --wait")
+    ctx, _ = make_ctx([])
+    tools.show_settings(ctx)
+    assert "Editor: el editor (myedit)" in ctx.console.export_text()
+
+
+def test_the_crash_message_never_raises_on_an_ascii_only_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    from src.ui import crash
+
+    class AsciiOut(io.StringIO):
+        encoding = "ascii"
+
+        def write(self, text: str) -> int:
+            text.encode("ascii")  # raises UnicodeEncodeError like a cp1252-less console
+            return super().write(text)
+
+    out = AsciiOut()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(crash, "has_tty", lambda: False)
+    crash.show_crash()
+    assert "Algo sali" in out.getvalue()

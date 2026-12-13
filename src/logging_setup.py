@@ -25,6 +25,12 @@ def reset_logging() -> None:
             handler.close()
 
 
+def is_configured() -> bool:
+    """True when ``configure_logging`` installed a handler that is still attached."""
+    logger = logging.getLogger(LOGGER_NAME)
+    return any(getattr(handler, _MARK, False) for handler in logger.handlers)
+
+
 def configure_logging(config: AppConfig, *, stderr: bool = False) -> Path:
     """Install a rotating file handler (1 MB x 3) and return the log file path."""
     reset_logging()

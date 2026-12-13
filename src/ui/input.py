@@ -3,8 +3,8 @@
 ``Cancelled`` and ``Back`` mean "go up one level": every screen catches them. Ctrl+C at any
 prompt raises ``Cancelled`` (never kills the app) and EOF raises ``EndOfInput``.
 
-Multiline text opens the user's editor (Notepad on Windows, ``$VISUAL``/``$EDITOR``
-elsewhere). Without an editor, a ``.fin`` terminator block is the fallback, so a pasted
+Multiline text opens the user's editor (the configured one, else the graphical text
+editor of the system: Notepad, TextEdit or ``xdg-open``). Without an editor, a ``.fin`` terminator block is the fallback, so a pasted
 line ``EOF`` is plain content.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from ..config import load_config
+from ..platform_support import EditorCommand, default_editor, system_name
 from . import console as ui_console
 
 FIN_MARKER = ".fin"
@@ -67,23 +69,36 @@ def make_tty_reader(history_size: int = 200) -> Reader:
     return read
 
 
-def resolve_editor() -> str | None:
-    """The editor command, or ``None`` when the fallback must be used."""
+def resolve_editor() -> EditorCommand | None:
+    """The editor to open, or ``None`` when the ``.fin`` block must be used.
+
+    Order: ``ARGSIM_EDITOR`` > ``settings.json`` > ``VISUAL`` > ``EDITOR`` (all in
+    ``load_config``) > the editor of the system. The value ``none`` forces the block.
+    """
     editor = load_config().editor
-    if not editor or editor.strip().lower() == "none":
+    if editor and editor.strip().lower() == "none":
         return None
-    return editor
+    if editor and editor.strip():
+        argv = shlex.split(editor, posix=os.name != "nt")
+        if os.name == "nt":  # non-POSIX split keeps the quotes around a path with spaces
+            argv = [token.strip('"') for token in argv]
+        if not argv:
+            return None
+        is_notepad = Path(argv[0].strip('"')).name.lower() in ("notepad", "notepad.exe")
+        return EditorCommand(argv=argv, waits=True, label_es="el Bloc de notas" if is_notepad else "el editor")
+    return default_editor(system_name(), os.environ, shutil.which)
 
 
-def run_editor(editor: str, path: Path) -> int:
-    """Run the editor blocking on ``path``. A ``.py`` script is run with this interpreter."""
-    if editor.lower().endswith(".py"):
-        command = [sys.executable, editor, str(path)]
-    elif Path(editor.strip().strip('"')).name.lower() in ("notepad", "notepad.exe"):
+def run_editor(editor: EditorCommand, path: Path) -> int:
+    """Run the editor on ``path``. A ``.py`` script is run with this interpreter."""
+    argv = list(editor.argv)
+    if argv and argv[0].lower().endswith(".py"):
+        command = [sys.executable, *argv, str(path)]
+    elif argv and Path(argv[0].strip().strip('"')).name.lower() in ("notepad", "notepad.exe"):
         # Always the real executable: Windows 11 Notepad may still return at once (see ask_multiline).
-        command = ["notepad.exe", str(path)]
+        command = ["notepad.exe", *argv[1:], str(path)]
     else:
-        command = [*shlex.split(editor, posix=os.name != "nt"), str(path)]
+        command = [*argv, str(path)]
     return subprocess.run(command, check=False).returncode
 
 
@@ -94,7 +109,7 @@ class Prompter:
         self,
         console: Console,
         read: Reader = input_reader,
-        editor_runner: Callable[[str, Path], int] = run_editor,
+        editor_runner: Callable[[EditorCommand, Path], int] = run_editor,
         use_editor: bool = True,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -231,25 +246,36 @@ class Prompter:
             f"{COMMENT_PREFIX} Escribe debajo. Las líneas que empiezan con '{COMMENT_PREFIX}' se ignoran.\n"
             f"{COMMENT_PREFIX} Guarda y cierra el editor para continuar; un texto vacío cancela.\n"
         )
-        fd, name = tempfile.mkstemp(prefix="edit-", suffix=".md", dir=folder)
+        fd, name = tempfile.mkstemp(prefix="edit-", suffix=".txt", dir=folder)
         path = Path(name)
         try:  # the temp file lives until the text has been read AND confirmed
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(header + initial)
             original = path.read_bytes()
-            self.say(f"Abriendo el editor ({editor})... guarda y ciérralo para continuar.")
+            if editor.waits:
+                self.say(f"Abriendo {editor.label_es}... guarda y ciérralo para continuar.")
             started = self._clock()
             try:
                 code = self._editor_runner(editor, path)
             except OSError as exc:
-                self.warn(f"No se pudo abrir el editor '{editor}': {exc}. Usando el modo por bloque.")
+                self.warn(f"No se pudo abrir {editor.label_es}: {exc}. Usando el modo por bloque.")
                 return self._ask_block(title, initial)
             except KeyboardInterrupt:
                 raise Cancelled from None
+            if code != 0 and not editor.waits:
+                self.warn(f"No se pudo abrir {editor.label_es}. Usando el modo por bloque.")
+                return self._ask_block(title, initial)
             if code != 0:
                 self.warn(f"El editor terminó con el código {code}; se cancela la edición.")
                 raise Cancelled
-            if self._clock() - started < FAST_RETURN_S and path.read_bytes() == original:
+            if not editor.waits:
+                # The system opened its own editor and returned at once: wait for the user to save.
+                self.say(f"Se abrió {editor.label_es}. Escribe tu texto, guárdalo y vuelve a esta ventana.")
+                try:
+                    self.read("Cuando hayas guardado, pulsa Enter aquí: ")
+                except EndOfInput:
+                    pass  # no console to wait on: read what is in the file
+            elif self._clock() - started < FAST_RETURN_S and path.read_bytes() == original:
                 # Windows 11 Notepad can hand the file to a window that is already open and exit.
                 self.warn(
                     "El editor devolvió el control enseguida (quizá abrió el archivo en otra ventana). "

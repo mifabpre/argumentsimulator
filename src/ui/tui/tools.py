@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ...config import load_config
 from ...services import cast as cast_service
 from ...services import debates as debate_service
@@ -85,7 +87,13 @@ def run_migration(ctx: Context) -> None:
 def show_settings(ctx: Context) -> None:
     config = load_config()
     ctx.say(f"Modelo: {config.model}  (cambia con --model u OPENCODE_MODEL)")
-    ctx.say(f"Editor: {resolve_editor() or 'ninguno (se usa el bloque terminado en .fin)'}  (ARGSIM_EDITOR, VISUAL o EDITOR)")
+    editor = resolve_editor()
+    if editor is None:
+        shown = "ninguno (se usa el bloque terminado en .fin)"
+    else:
+        command = Path(editor.argv[0]).name if editor.argv else ""
+        shown = f"{editor.label_es} ({command})" if command and command != editor.label_es else editor.label_es
+    ctx.say(f"Editor: {shown}  (ARGSIM_EDITOR, settings.json, VISUAL o EDITOR)")
     ctx.say(f"Carpeta de datos: {config.data_root}  (--data-root o ARGSIM_HOME)")
     ctx.say(f"Registro: {config.data_root / 'logs' / 'argsim.log'}")
 
