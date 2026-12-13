@@ -18,7 +18,8 @@ from ...storage.personas import PersonaStore
 from .. import texts
 from ..friendly import friendly
 from ..input import Cancelled
-from .context import Context, guarded
+from .context import Context, guarded, went_back
+from .guided import GuidedOption, guided_choice
 from .names import persona_name, plain_warnings
 from .situation_screen import pick_personas
 
@@ -330,27 +331,51 @@ def pick_flow(ctx: Context, slug: str) -> None:
         ctx.say(f"Añadido: {persona_name(agent)}")
 
 
+def _create_with_ai(ctx: Context, slug: str) -> None:
+    """"Crear personajes con ayuda de la IA": invent several, or describe one in your own words."""
+    how = ctx.prompter.choose(
+        texts.CAST_HOW_QUESTION,
+        [("generar", texts.CAST_HOW_INVENT), ("crear", texts.CAST_HOW_DESCRIBE)],
+        help_text=texts.HELP_BY_SCREEN["cast"],
+    )
+    if how == "generar":
+        generate_flow(ctx, slug)
+    else:
+        propose_flow(ctx, slug)
+
+
+# Old letters and old words keep working as hidden shortcuts (research.md 11.5).
+CAST_ALIASES = {
+    "g": "generar", "c": "crear", "e": "editar", "v": "revisar", "s": "elegir", "i": "entrevistar",
+    "d": "duplicar", "generar": "generar", "crear": "crear", "editar": "editar", "revisar": "revisar",
+    "elegir": "elegir", "entrevistar": "entrevistar", "duplicar": "duplicar",
+}
+
+
 def cast_screen(ctx: Context, slug: str) -> None:
     """Menu of step 2 for a topic."""
     while True:
         ctx.breadcrumb(slug, "cast")
         try:
             _show_status(ctx, slug)
-            choice = ctx.prompter.choose(
-                "Paso 2 · Personajes",
+            choice = guided_choice(
+                ctx,
+                "cast",
+                [GuidedOption("ia", texts.CAST_MAKE_WITH_AI), GuidedOption("elegir", texts.CAST_USE_EXISTING)],
                 [
-                    ("generar", "g) Crear personajes con ayuda de la IA"),
-                    ("crear", "c) Descríbelo con tus palabras (la IA propone, tú revisas)"),
-                    ("editar", "e) Cambiar un personaje"),
-                    ("revisar", "v) Mirar los personajes que faltan por revisar"),
-                    ("elegir", "s) Usar personajes que ya tengo"),
-                    ("entrevistar", "i) Probar a un personaje con preguntas (no se guarda)"),
-                    ("duplicar", "d) Hacer una copia de un personaje"),
+                    GuidedOption("editar", texts.CAST_EDIT),
+                    GuidedOption("revisar", texts.CAST_PENDING),
+                    GuidedOption("entrevistar", texts.CAST_INTERVIEW),
+                    GuidedOption("duplicar", texts.CAST_COPY),
                 ],
+                CAST_ALIASES,
+                title=texts.CAST_TITLE,
             )
-        except Cancelled:
+        except Cancelled as exc:
+            went_back(ctx, exc)
             return
         flows = {
+            "ia": lambda: _create_with_ai(ctx, slug),
             "generar": lambda: generate_flow(ctx, slug),
             "crear": lambda: propose_flow(ctx, slug),
             "editar": lambda: edit_flow(ctx, slug),
@@ -363,5 +388,3 @@ def cast_screen(ctx: Context, slug: str) -> None:
             guarded(ctx, flows[choice])
         except KeyboardInterrupt:
             ctx.say(texts.INTERRUPTED_LINE)
-        except AppError as exc:  # pragma: no cover - guarded() already handles it
-            ctx.error(exc)

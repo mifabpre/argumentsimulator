@@ -97,7 +97,7 @@ def test_early_end_floor_is_a_cli_option(ready_root: Path) -> None:
 def test_no_arguments_without_a_tty_opens_the_plain_start_screen(ready_root: Path) -> None:
     done = run_cli(ready_root, stdin="1\nb\nq\n")
     assert done.returncode == 0, done.stderr
-    assert "Lo siguiente" in done.stdout and "Temas de debate" in done.stdout
+    assert "Lo siguiente" in done.stdout and "¿Qué quieres hacer?" in done.stdout
     assert "\x1b[" not in done.stdout  # no ANSI escape codes in plain mode
 
 

@@ -15,7 +15,6 @@ from src.services import situations as situation_service
 from src.services.workspace import workspace_status
 from src.storage.situations import SituationStore
 from src.ui import texts
-from src.ui.render import workspace_panel
 from src.ui.tui.briefing_review import briefing_screen
 from src.ui.tui.cast_screen import cast_screen
 from src.ui.tui.names import agent_names
@@ -35,8 +34,8 @@ def test_panel_shows_each_step_state_with_symbol_and_exactly_one_suggested_actio
 ) -> None:
     prepare(data_root, make_v2)
     status = workspace_status("s")
-    ctx, _ = make_ctx()
-    ctx.console.print(workspace_panel(status))
+    ctx, _ = make_ctx(["b"])
+    workspace_screen(ctx, "s")
     text = screen_text(ctx)
 
     rows = re.findall(r"^[│ ]*([1-5])\. (✔ hecho|… pendiente|✖ bloqueado)\s+(\S+)", text, flags=re.M)
@@ -46,13 +45,16 @@ def test_panel_shows_each_step_state_with_symbol_and_exactly_one_suggested_actio
     ]
     assert text.count("Lo siguiente") == 1
     assert texts.action_label(status.next_action, agent_names("s")) in text
+    assert "Pulsa Enter para continuar" in text
+    assert "Enter Seguir con lo que toca · M Más opciones · ? Ayuda · B Volver" in text
+    assert "Ir a un paso" not in text  # the old menu line shows only after m
 
 
 def test_blocked_and_pending_steps_say_why(data_root: Path, make_v2: Callable[..., Any]) -> None:
     make_v2("s")
     (data_root / "cast" / "pepe.json").unlink()
-    ctx, _ = make_ctx()
-    ctx.console.print(workspace_panel(workspace_status("s")))
+    ctx, _ = make_ctx(["b"])
+    workspace_screen(ctx, "s")
     text = screen_text(ctx)
     assert "Falta crear a: Pepe." in text
     assert "Primero completa los personajes." in text
@@ -109,7 +111,7 @@ def test_tools_are_reachable_only_from_the_tools_entry_not_from_the_steps(
         ctx, _ = make_ctx(["b"])
         screen(ctx, "s")
         assert "herramientas" not in screen_text(ctx).lower()
-    ctx, _ = make_ctx(["t", "b", "b"])
+    ctx, _ = make_ctx(["t", "2", "b", "b", "b"])  # tools > Mis temas de debate y debates > back > back > back
     workspace_screen(ctx, "s")
     text = screen_text(ctx)
     assert "Herramientas" in text  # the submenu title, opened with t

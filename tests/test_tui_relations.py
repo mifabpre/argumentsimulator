@@ -21,10 +21,10 @@ def build_run() -> None:
 
 def test_the_briefing_menu_offers_relations_and_opens_the_screen(make_v2: Any) -> None:
     make_v2("s")
-    ctx, _ = make_ctx(["l", "b", "b"])
+    ctx, _ = make_ctx(["m", "l", "b", "b"])
     briefing_screen(ctx, "s")
     text = screen_text(ctx)
-    assert "2) Cómo se llevan entre ellos (opcional)" in text
+    assert "3) Cómo se llevan entre ellos (opcional)" in text
     assert "Todavía no pusiste cómo se llevan los personajes" in text
 
 

@@ -17,7 +17,7 @@ from ...storage.situations import SituationStore
 from .. import texts
 from ..input import Back, Cancelled, resolve_editor
 from ..render import persona_table
-from .context import Context, guarded
+from .context import Context, guarded, went_back
 from .names import agent_names, persona_name, plain_warnings
 
 _GAP = re.compile(r"\[\[(.*?)\]\]", re.DOTALL)
@@ -194,8 +194,10 @@ def situation_screen(ctx: Context, slug: str) -> None:
                     ("agents", "Quién participa"),
                     ("private", "Lo que solo sabe un personaje"),
                 ],
+                help_text=texts.HELP_BY_SCREEN["situacion"],
             )
-        except Cancelled:
+        except Cancelled as exc:
+            went_back(ctx, exc)
             return
         if choice == "brief":
             guarded(ctx, lambda: edit_brief(ctx, slug))

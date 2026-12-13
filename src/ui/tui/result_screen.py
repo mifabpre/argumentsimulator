@@ -21,7 +21,7 @@ from ..render import (
     vote_table,
 )
 from .compare_screen import compare_flow
-from .context import Context, guarded
+from .context import Context, guarded, went_back
 from .replay_screen import export_markdown, replay_screen
 
 
@@ -82,7 +82,7 @@ def result_screen(ctx: Context, slug: str) -> None:
             return
         options = [(s.ref, texts.debate_choice_label(s)) for s in reversed(summaries)]
         try:
-            ref = ctx.prompter.choose("Paso 5 · Resultado. ¿Qué debate quieres ver?", options, default=options[0][0])
+            ref = ctx.prompter.choose("Paso 5 · Resultado. ¿Qué debate quieres ver?", options, default=options[0][0], help_text=texts.HELP_BY_SCREEN["resultado"])
             summary = next(s for s in summaries if s.ref == ref)
             if not summary.legacy:
                 show_result(ctx, slug, ref)
@@ -90,11 +90,16 @@ def result_screen(ctx: Context, slug: str) -> None:
             if not summary.legacy:
                 actions.append(("compare", "c) Comparar con otro debate"))
                 actions.append(("details", "d) Ver más detalles"))
-            action = ctx.prompter.choose("¿Qué quieres hacer con este debate?", actions)
+            action = ctx.prompter.choose(
+                "¿Qué quieres hacer con este debate?", actions, help_text=texts.HELP_BY_SCREEN["resultado"]
+            )
             while action == "details":
                 show_details(ctx, slug, ref)
-                action = ctx.prompter.choose("¿Qué quieres hacer con este debate?", actions)
-        except Cancelled:
+                action = ctx.prompter.choose(
+                    "¿Qué quieres hacer con este debate?", actions, help_text=texts.HELP_BY_SCREEN["resultado"]
+                )
+        except Cancelled as exc:
+            went_back(ctx, exc)
             return
         if action == "compare":
             guarded(ctx, lambda: compare_flow(ctx, slug, ref))  # noqa: B023 (runs immediately inside this loop turn)

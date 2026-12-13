@@ -33,6 +33,7 @@ FAST_RETURN_S = 2.0  # an editor that returns sooner than this probably handed t
 COMMENT_PREFIX = "#>"
 
 Reader = Callable[[str, Sequence[str] | None], str]
+HELP_WORDS = ("?", "ayuda")
 
 
 class Cancelled(Exception):
@@ -41,6 +42,10 @@ class Cancelled(Exception):
 
 class Back(Cancelled):
     """The user typed ``b``: go back one level."""
+
+
+class Interrupted(Cancelled):
+    """The user pressed Ctrl+C at a prompt: go up one level and say the work is kept."""
 
 
 class EndOfInput(Cancelled):
@@ -129,7 +134,7 @@ class Prompter:
             return self._read(prompt, completions)
         except KeyboardInterrupt:
             self.console.print()
-            raise Cancelled from None
+            raise Interrupted from None
         except EOFError:
             raise EndOfInput from None
 
@@ -182,12 +187,14 @@ class Prompter:
         allow_back: bool = True,
         default: str | None = None,
         aliases: Mapping[str, str] | None = None,
+        help_text: str | None = None,
     ) -> str:
         """Pick one of ``options`` (``(key, label)``) by number. ``b`` goes back.
 
         Always shows numbers. A label of the form ``"g) Generar"`` shows as ``"1) Generar"`` and the
         letter ``g`` stays a hidden shortcut; so do ``aliases`` (alias to key) and the typed key.
         Returns the key. Re-asks on an unknown answer. An empty answer picks ``default``.
+        With ``help_text``, ``?`` and ``ayuda`` show it and ask again.
         """
         self.console.print(f"[title]{escape(title)}[/title]")
         shortcuts: dict[str, str] = {alias.lower(): key for alias, key in (aliases or {}).items()}
@@ -203,6 +210,9 @@ class Prompter:
         while True:
             answer = self.read("> ", keys).strip()
             lowered = answer.lower()
+            if help_text is not None and lowered in HELP_WORDS:
+                self.say(help_text)
+                continue
             if not answer and default is not None:
                 return default
             exact = next((key for key in keys if key == answer), None)
@@ -218,13 +228,18 @@ class Prompter:
                 return next(key for key in keys if key.lower() == lowered)
             self.warn("No entendí esa opción. Escribe el número" + (", o b para volver." if allow_back else "."))
 
-    def ask_int(self, label: str, lo: int, hi: int, default: int | None = None) -> int:
-        """An integer in ``[lo, hi]``; re-asks on invalid input. ``b`` goes back."""
+    def ask_int(
+        self, label: str, lo: int, hi: int, default: int | None = None, help_text: str | None = None
+    ) -> int:
+        """An integer in ``[lo, hi]``; re-asks on invalid input. ``b`` goes back. ``?`` shows ``help_text``."""
         suffix = f" [{default}]" if default is not None else ""
         while True:
             answer = self.read(f"{label} ({lo}-{hi}){suffix}: ").strip()
             if answer.lower() in ("b", "volver"):
                 raise Back
+            if help_text is not None and answer.lower() in HELP_WORDS:
+                self.say(help_text)
+                continue
             if not answer and default is not None:
                 return default
             try:
@@ -272,7 +287,7 @@ class Prompter:
                 self.warn(f"No pude abrir {editor.label_es}. Vas a escribir aquí, en esta ventana.")
                 return self._ask_block(title, initial)
             except KeyboardInterrupt:
-                raise Cancelled from None
+                raise Interrupted from None
             if code != 0 and not editor.waits:
                 self.warn(f"No pude abrir {editor.label_es}. Vas a escribir aquí, en esta ventana.")
                 return self._ask_block(title, initial)

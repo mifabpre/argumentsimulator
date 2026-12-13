@@ -31,7 +31,6 @@ from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
 from .console import MODERATOR_STYLE, THEME, agent_styles
 from .texts import (
     STEP_TITLES,
-    action_label,
     confidence_phrase,
     detail_text,
     stance_phrase,
@@ -126,17 +125,11 @@ def step_lines(step: StepStatus, number: int, names: Mapping[str, str] | None = 
 
 
 def workspace_panel(status: WorkspaceStatus, names: Mapping[str, str] | None = None) -> RenderableType:
-    """The fixed 5-step pipeline with state, reason and the ONE suggested next action."""
+    """The fixed 5-step checklist with state and reason. The next action shows in the guided panel."""
     names = names or {}
     body: list[RenderableType] = []
     for number, step in enumerate(status.steps, start=1):
         body.extend(step_lines(step, number, names))
-    body.append(Text(""))
-    next_line = Text()
-    next_line.append("Lo siguiente: ", style="next")
-    next_line.append(action_label(status.next_action, names), style="bold")
-    next_line.append("  (Enter)", style="hint")
-    body.append(next_line)
     title = f"{status.situation.title or status.situation.slug} · {status.done_count}/{len(status.steps)} pasos"
     return Panel(Group(*body), title=title, title_align="left", box=box.ROUNDED)
 

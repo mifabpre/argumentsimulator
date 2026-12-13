@@ -694,7 +694,7 @@ def test_a_demo_journey_from_the_hub_to_the_comparison_shows_no_technical_text(
     enable_demo()
     settings = ["", "", "", "", ""]  # the five debate questions keep their defaults
     answers = [
-        "n", "1", "Mesa de prueba", "2, 3",              # new empty topic with Elena and Marcus
+        "1", "1", "Mesa de prueba", "2, 3",              # hub item 1: new empty topic with Elena and Marcus
         "La descripción del tema.", ".fin",
         "s", "Secreto uno.", ".fin", "s", "Secreto dos.", ".fin",
         "",                                              # Enter: the AI thinks the starting point of each one
@@ -702,7 +702,7 @@ def test_a_demo_journey_from_the_hub_to_the_comparison_shows_no_technical_text(
         "", *settings,                                   # Enter: start the debate
         "4", *settings,                                  # a second debate from the step list
         "5", "1", "c", "1", "b", "b",                    # result, the newest debate, compare, the other one
-        "b", "q",
+        "b", "7",                                        # back to the hub, then "Salir"
     ]
     ctx, reader = make_ctx(answers, plain=False, interactive=False, demo=True)
     ctx.runtime_factory = demo_runtime

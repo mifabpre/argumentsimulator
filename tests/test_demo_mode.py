@@ -87,10 +87,10 @@ def test_the_tui_screens_and_the_live_panel_show_the_demo_banner() -> None:
     from tests.tui_helpers import make_ctx, screen_text
 
     ctx, _ = make_ctx(demo=True)
-    show_start(ctx, [])
+    show_start(ctx)
     assert "PRUEBA: las respuestas son inventadas" in screen_text(ctx)
     plain_ctx, _ = make_ctx()
-    show_start(plain_ctx, [])
+    show_start(plain_ctx)
     assert "PRUEBA" not in screen_text(plain_ctx)
 
     view = DebateView()

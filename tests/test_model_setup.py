@@ -574,7 +574,7 @@ def test_hub_key_p_switches_to_the_demo_with_one_banner_line_per_screen(data_roo
     with ctx.runtime() as runtime:
         assert runtime.one_shot(prompts.HEALTH_CHECK_PROMPT) == "ok"
     ctx, _ = make_ctx(demo=True)
-    show_start(ctx, [])
+    show_start(ctx)
     assert screen_text(ctx).count("PRUEBA: las respuestas son inventadas") == 1
 
 

@@ -18,8 +18,9 @@ from ...storage.migration import migrate_legacy
 from ...storage.paths import DataLayout
 from ...storage.personas import PersonaStore
 from .. import console as ui_console
+from .. import texts
 from ..friendly import ACTION_MIGRATE, friendly
-from ..input import Cancelled, EndOfInput, Prompter
+from ..input import Cancelled, EndOfInput, Interrupted, Prompter
 from ..progress import ServiceProgress
 
 DEMO_BANNER_TUI = "PRUEBA: las respuestas son inventadas. No vienen de una inteligencia artificial real."
@@ -60,6 +61,8 @@ class Context:
     briefing_failures: dict[tuple[str, str], int] = field(default_factory=dict)
     # Where an error asked to go next (a ``friendly.ACTION_`` value); the workspace follows it once.
     redirect: str = ""
+    # How many topic folders the hub could not read (the first-run text must not say "no topics").
+    unreadable_topics: int = 0
 
     def _tracked(self, runtime: Any) -> Any:
         if self.health is None or self.demo:
@@ -219,12 +222,18 @@ def close_when_stopped(runtime: Any, runner: Any | None) -> threading.Thread | N
     return thread
 
 
+def went_back(ctx: Context, exc: BaseException) -> None:
+    """Say the one back sentence after Ctrl+C. ``b`` and the end of the input go up in silence."""
+    if isinstance(exc, Interrupted):
+        ctx.say(texts.BACK_LINE)
+
+
 def guarded(ctx: Context, action: Callable[[], Any]) -> Any:
     """Run one screen action: a handled error is shown, Ctrl+C/Back means 'up one level'."""
     try:
         return action()
-    except Cancelled:
-        ctx.say("Cancelado. Lo que ya estaba guardado se conserva.")
+    except Cancelled as exc:
+        went_back(ctx, exc)
     except AppError as exc:
         ctx.error(exc)
     except KeyboardInterrupt:

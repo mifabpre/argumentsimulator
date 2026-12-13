@@ -310,8 +310,7 @@ def test_compare_from_the_resultado_step_with_scripted_input(played: DataLayout,
 
 
 def test_compare_from_herramientas(played: DataLayout) -> None:
-    index = 1 + ["personajes", "editar", "duplicarp", "situaciones", "duplicars", "debates", "repetir", "comparar"].index("comparar")
-    ctx, _ = make_ctx([str(index), "1", "1", "1", "b", "b"])
+    ctx, _ = make_ctx(["comparar", "1", "1", "1", "b", "b"])  # the old key is a shortcut
     tools_menu(ctx)
     text = screen_text(ctx)
     assert "Comparar dos debates" in text

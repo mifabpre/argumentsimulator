@@ -400,7 +400,7 @@ def settings_form(ctx: Context, slug: str) -> dict[str, object]:
     def ask_number(key: str, lo: int, hi: int, default: int) -> int:
         question, explanation = questions[key]
         ctx.say(explanation)
-        return prompter.ask_int(question, lo, hi, default)
+        return prompter.ask_int(question, lo, hi, default, help_text=texts.HELP_BY_SCREEN["debate"])
 
     settings: dict[str, object] = {
         "min_turns_per_agent": ask_number("min_turns_per_agent", 1, 20, defaults.min_turns_per_agent),

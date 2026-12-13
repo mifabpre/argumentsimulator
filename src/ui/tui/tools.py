@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ...config import load_config
@@ -17,8 +18,9 @@ from ..input import Cancelled, resolve_editor
 from ..render import persona_table
 from .cast_screen import duplicate_flow, edit_flow
 from .compare_screen import compare_flow
-from .context import Context, guarded
+from .context import Context, guarded, went_back
 from .files import open_folder
+from .guided import GuidedOption, guided_choice
 from .names import agent_names, plain_warnings
 from .replay_screen import replay_screen
 from .setup_screen import model_setup, setup_assistant
@@ -160,8 +162,10 @@ def show_settings(ctx: Context) -> None:
                     ("advanced", "4) Opciones avanzadas"),
                     ("assistant", "5) Configurar la inteligencia artificial (asistente)"),
                 ],
+                help_text=texts.HELP_BY_SCREEN["settings"],
             )
-        except Cancelled:
+        except Cancelled as exc:
+            went_back(ctx, exc)
             return
         if choice == "model":
             guarded(ctx, lambda: model_setup(ctx, store))  # noqa: B023 (runs immediately inside this loop turn)
@@ -183,40 +187,74 @@ def tools_menu(ctx: Context) -> None:
         ctx.redirect = ""
 
 
+TOOL_GROUPS: dict[str, list[tuple[str, str]]] = {
+    "personas": [
+        ("personajes", "Ver mis personajes"),
+        ("editar", "Cambiar un personaje"),
+        ("duplicarp", "Hacer una copia de un personaje"),
+    ],
+    "temas": [
+        ("situaciones", "Ver todos mis temas de debate"),
+        ("duplicars", "Hacer una copia de un tema"),
+        ("debates", "Ver todos los debates (también los guardados con una versión anterior)"),
+        ("repetir", "Volver a ver un debate guardado"),
+        ("comparar", "Comparar dos debates"),
+        ("plantillas", "Ver los modelos de tema"),
+    ],
+    "ajustes": [
+        ("ajustes", "Ajustes (inteligencia artificial, editor, carpeta de datos)"),
+        ("asistente", "Configurar la inteligencia artificial (asistente)"),
+        ("migrar", "Arreglar temas guardados con una versión anterior"),
+    ],
+}
+GROUP_TITLES = {
+    "personas": texts.TOOLS_GROUP_PERSONAS,
+    "temas": texts.TOOLS_GROUP_TOPICS,
+    "ajustes": texts.TOOLS_GROUP_SETTINGS,
+}
+
+
+def tool_actions(ctx: Context) -> dict[str, Callable[[], object]]:
+    """Every tool action by key. The 12 actions of the old flat menu all live here."""
+    return {
+        "personajes": lambda: list_personas(ctx),
+        "editar": lambda: edit_flow(ctx, None),
+        "duplicarp": lambda: duplicate_flow(ctx, None),
+        "situaciones": lambda: list_situations(ctx),
+        "duplicars": lambda: duplicate_situation(ctx),
+        "plantillas": lambda: list_templates(ctx),
+        "debates": lambda: list_debates(ctx),
+        "repetir": lambda: replay_any(ctx),
+        "comparar": lambda: compare_flow(ctx),
+        "migrar": lambda: run_migration(ctx),
+        "ajustes": lambda: show_settings(ctx),
+        "asistente": lambda: setup_assistant(ctx, SettingsStore(DataLayout(load_config().data_root))),
+    }
+
+
 def _tools_loop(ctx: Context) -> None:
+    actions = tool_actions(ctx)
+    # The old keys of the flat menu still work as hidden shortcuts and go straight to the action.
+    aliases = {key: f"do:{key}" for key in actions}
     while True:
         try:
-            choice = ctx.prompter.choose(
-                "Herramientas",
-                [
-                    ("personajes", "Ver mis personajes"),
-                    ("editar", "Cambiar un personaje"),
-                    ("duplicarp", "Hacer una copia de un personaje"),
-                    ("situaciones", "Ver todos mis temas de debate"),
-                    ("duplicars", "Hacer una copia de un tema"),
-                    ("debates", "Ver todos los debates (también los guardados con una versión anterior)"),
-                    ("repetir", "Volver a ver un debate guardado"),
-                    ("comparar", "Comparar dos debates"),
-                    ("plantillas", "Ver los modelos de tema"),
-                    ("migrar", "Arreglar temas guardados con una versión anterior"),
-                    ("ajustes", "Ajustes (inteligencia artificial, editor, carpeta de datos)"),
-                    ("asistente", "Configurar la inteligencia artificial (asistente)"),
-                ],
+            choice = guided_choice(
+                ctx,
+                "tools",
+                [GuidedOption(group, GROUP_TITLES[group]) for group in TOOL_GROUPS],
+                (),
+                aliases,
+                title=texts.TOOLS_TITLE,
             )
-        except Cancelled:
+        except Cancelled as exc:
+            went_back(ctx, exc)
             return
-        actions = {
-            "personajes": lambda: list_personas(ctx),
-            "editar": lambda: edit_flow(ctx, None),
-            "duplicarp": lambda: duplicate_flow(ctx, None),
-            "situaciones": lambda: list_situations(ctx),
-            "duplicars": lambda: duplicate_situation(ctx),
-            "plantillas": lambda: list_templates(ctx),
-            "debates": lambda: list_debates(ctx),
-            "repetir": lambda: replay_any(ctx),
-            "comparar": lambda: compare_flow(ctx),
-            "migrar": lambda: run_migration(ctx),
-            "ajustes": lambda: show_settings(ctx),
-            "asistente": lambda: setup_assistant(ctx, SettingsStore(DataLayout(load_config().data_root))),
-        }
-        guarded(ctx, actions[choice])
+        if choice.startswith("do:"):
+            key = choice[3:]
+        else:
+            try:
+                key = ctx.prompter.choose(GROUP_TITLES[choice], TOOL_GROUPS[choice], help_text=texts.HELP_BY_SCREEN["tools"])
+            except Cancelled as exc:
+                went_back(ctx, exc)  # up from the group to the three groups
+                continue
+        guarded(ctx, actions[key])

@@ -19,7 +19,8 @@ from ...services.workspace import workspace_status
 from .. import texts
 from ..friendly import ASK_THE_INSTALLER
 from ..input import Cancelled
-from .context import Context, guarded
+from .context import Context, guarded, went_back
+from .guided import GuidedOption, guided_choice
 from .names import agent_names
 
 logger = logging.getLogger(__name__)
@@ -28,33 +29,34 @@ STANCE_OPTIONS = [("a favor", "a favor"), ("en contra", "en contra"), ("abstenci
 STANCE_QUESTION = "Si está a favor, en contra o no se decide"
 CONFIDENCE_QUESTION = "Cuánta seguridad tiene (0 = ninguna, 100 = total)"
 
-_SOURCE_WORDS = {
-    "override": "lo decidiste tú",
-    "llm": "lo pensó la IA",
-    "edited": "lo cambiaste tú",
-    "default": "valor inicial",
-}
+_SOURCE_WORDS = {"override": "tú", "edited": "lo cambiaste tú", "llm": "la IA"}
+_FIELD_WORDS = (("opinion", "opina"), ("stance", "postura"), ("confidence", "seguridad"))
 
 
-def _source(briefing: Briefing, key: str) -> str:
-    source = briefing.sources.get(key)
-    return _SOURCE_WORDS.get(source.value if source else "", "-")
+def _decided_by(briefing: Briefing) -> str:
+    """Who set the values. One word when all fields agree, else each field is named."""
+    words = {
+        key: _SOURCE_WORDS.get(source.value, "valor inicial")
+        for key, source in briefing.sources.items()
+        if key in dict(_FIELD_WORDS)
+    }
+    if not words:
+        return "valor inicial"
+    if len(set(words.values())) == 1:
+        return next(iter(words.values()))
+    return ", ".join(f"{words[key]} ({label})" for key, label in _FIELD_WORDS if key in words)
 
 
 def show_briefing(ctx: Context, briefing: Briefing, name: str) -> None:
-    table = Table(title=f"Lo que piensa {name} al empezar", box=box.SIMPLE_HEAD, title_justify="left")
-    table.add_column("Qué es", no_wrap=True)
-    table.add_column("Valor")
-    table.add_column("Quién lo puso", no_wrap=True)
+    """What one character thinks, in four plain lines."""
+    ctx.say(texts.REVIEW_TITLE.format(name=name))
     if not briefing.ok:
-        table.add_row("Estado", "No pudo pensar", "", style="red")
+        ctx.say("No pudo pensar su punto de partida.")
     stance = texts.stance_phrase(briefing.initial_stance) if briefing.initial_stance else "sin postura"
-    confidence = texts.confidence_phrase(briefing.initial_confidence)
-    table.add_row("Qué opina", escape(briefing.opinion or "(vacío)"), _source(briefing, "opinion"))
-    table.add_row("Está", stance, _source(briefing, "stance"))
-    table.add_row("Seguridad", confidence, _source(briefing, "confidence"))
-    table.add_row("Ya lo miraste", "sí" if briefing.reviewed else "no", "")
-    ctx.console.print(table)
+    ctx.say(texts.REVIEW_OPINION.format(text=briefing.opinion or "(vacío)"))
+    ctx.say(texts.REVIEW_STANCE.format(stance=stance, confidence=texts.confidence_phrase(briefing.initial_confidence)))
+    ctx.say(texts.REVIEW_DECIDED_BY.format(who=_decided_by(briefing)))
+    ctx.say("Ya lo miraste." if briefing.reviewed else "Todavía no lo miraste.")
 
 
 # ----------------------------------------------------------------------------- decisions (overrides)
@@ -211,13 +213,14 @@ def review_flow(ctx: Context, slug: str) -> None:
             choice = ctx.prompter.choose(
                 f"Mira lo que piensa {names.get(agent, agent)}",
                 [
-                    ("accept", "a) Está bien así"),
-                    ("opinion", "e) Cambiar lo que opina"),
-                    ("stance", "p) Cambiar si está a favor, en contra o no se decide"),
-                    ("confidence", "c) Cambiar cuánta seguridad tiene"),
-                    ("regen", "g) Que la IA lo piense otra vez"),
-                    ("next", "s) Pasar al siguiente"),
+                    ("accept", f"a) {texts.REVIEW_OK}"),
+                    ("opinion", f"e) {texts.REVIEW_CHANGE_OPINION}"),
+                    ("stance", f"p) {texts.REVIEW_CHANGE_STANCE}"),
+                    ("confidence", f"c) {texts.REVIEW_CHANGE_CONFIDENCE}"),
+                    ("regen", f"g) {texts.REVIEW_THINK_AGAIN}"),
+                    ("next", f"s) {texts.REVIEW_NEXT}"),
                 ],
+                help_text=texts.HELP_BY_SCREEN["review"],
             )
             if choice == "next":
                 break
@@ -261,6 +264,13 @@ def _review_action(ctx: Context, slug: str, agent: str, names: dict[str, str], c
 # ----------------------------------------------------------------------------- screen
 
 
+# Old letters and old words keep working as hidden shortcuts (research.md 11.5).
+BRIEFING_ALIASES = {
+    "o": "overrides", "l": "relations", "g": "build", "r": "review", "n": "rerun",
+    "overrides": "overrides", "relations": "relations", "build": "build", "review": "review", "rerun": "rerun",
+}
+
+
 def briefing_screen(ctx: Context, slug: str) -> None:
     """Menu of step 3."""
     from .relations_screen import (
@@ -277,17 +287,22 @@ def briefing_screen(ctx: Context, slug: str) -> None:
             for index, raw in enumerate(step.details):
                 key, params = step.detail_keys[index] if index < len(step.detail_keys) else ("", {})
                 ctx.say(f"! {texts.detail_text(key, params, names) or raw}")
-            choice = ctx.prompter.choose(
-                "Paso 3 · Preparación",
+            ctx.say(texts.BRIEFING_EXPLANATION)
+            choice = guided_choice(
+                ctx,
+                "briefing",
+                [GuidedOption("build", texts.BRIEFING_BUILD)],
                 [
-                    ("overrides", "o) Decidir yo lo que piensa alguien (antes de preparar)"),
-                    ("relations", "l) Cómo se llevan entre ellos (opcional)"),
-                    ("build", "g) Hacer que la IA piense el punto de partida de cada personaje"),
-                    ("review", "r) Mirar lo que pensó cada personaje"),
-                    ("rerun", "n) Empezar de nuevo con los cambios"),
+                    GuidedOption("overrides", texts.BRIEFING_OVERRIDES),
+                    GuidedOption("relations", texts.BRIEFING_RELATIONS),
+                    GuidedOption("review", texts.BRIEFING_REVIEW),
+                    GuidedOption("rerun", texts.BRIEFING_RERUN),
                 ],
+                BRIEFING_ALIASES,
+                title=texts.BRIEFING_TITLE,
             )
-        except Cancelled:
+        except Cancelled as exc:
+            went_back(ctx, exc)
             return
         except InvalidInput as exc:
             ctx.error(exc)

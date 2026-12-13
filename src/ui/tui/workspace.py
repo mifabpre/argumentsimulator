@@ -5,13 +5,15 @@ from __future__ import annotations
 from ...errors import AppError
 from ...services import situations as situation_service
 from ...services.workspace import Action, WorkspaceStatus, workspace_status
+from .. import texts
 from ..friendly import ACTION_CAST, ACTION_PREPARATION, ACTION_RERUN
 from ..input import Cancelled
 from ..render import workspace_panel
 from .briefing_review import briefing_screen, build_flow, review_flow
 from .cast_screen import cast_screen
-from .context import Context, guarded
+from .context import Context, guarded, went_back
 from .debate_screen import start_debate_flow
+from .guided import GuidedOption, guided_choice
 from .names import agent_names
 from .result_screen import result_screen
 from .situation_screen import edit_brief, edit_private, manage_agents, situation_screen
@@ -71,7 +73,7 @@ def _follow_redirect(ctx: Context, slug: str) -> None:
 
 
 def workspace_screen(ctx: Context, slug: str) -> None:
-    """Show the checklist and loop: Enter runs the suggested action, 1-5 open a step."""
+    """Show the checklist and the next step large. Enter runs it; ``m`` shows the other options."""
     ctx.redirect = ""
     while True:
         try:
@@ -86,27 +88,32 @@ def workspace_screen(ctx: Context, slug: str) -> None:
         except AppError:
             names = {}
         ctx.console.print(workspace_panel(status, names))
-        ctx.menu(
-            "Enter) hacer lo siguiente · 1-5) ir a un paso · r) empezar de nuevo con los cambios · "
-            "t) herramientas · b) volver"
-        )
+        more = [
+            GuidedOption("steps", texts.WORKSPACE_STEP_OPTION),
+            GuidedOption("rerun", texts.WORKSPACE_RERUN_OPTION),
+            GuidedOption("tools", texts.WORKSPACE_TOOLS_OPTION),
+        ]
+        aliases = {str(number): f"step:{key}" for number, key in enumerate(STEP_KEYS, start=1)}
+        aliases["q"] = "back"
         try:
-            answer = ctx.prompter.read("> ").strip().lower()
-        except Cancelled:
-            return  # Ctrl+C / EOF: up one level
-        if answer in ("b", "q", "volver"):
-            return
+            choice = guided_choice(
+                ctx, "workspace", [], more, aliases, next_label=texts.action_label(status.next_action, names),
+                footer_enter=texts.WORKSPACE_ENTER_FOOTER,
+            )
+        except Cancelled as exc:
+            went_back(ctx, exc)
+            return  # Ctrl+C / EOF / b: up one level
         ctx.redirect = ""  # only an error raised by THIS action may redirect
-        if not answer:
+        if choice == "back":
+            return
+        if choice == "next":
             guarded(ctx, lambda: run_action(ctx, slug, status, status.next_action))  # noqa: B023 (runs immediately inside this loop turn)
-        elif answer in ("1", "2", "3", "4", "5"):
-            guarded(ctx, lambda: open_step(ctx, slug, STEP_KEYS[int(answer) - 1]))  # noqa: B023 (runs immediately inside this loop turn)
-        elif answer == "r":
+        elif choice.startswith("step:"):
+            guarded(ctx, lambda: open_step(ctx, slug, choice[5:]))  # noqa: B023 (runs immediately inside this loop turn)
+        elif choice == "rerun":
             guarded(ctx, lambda: build_flow(ctx, slug, new_run=True))
-        elif answer == "t":
+        elif choice == "tools":
             guarded(ctx, lambda: tools_menu(ctx))
-        else:
-            ctx.prompter.warn("No entendí esa opción. Pulsa Enter, un número del 1 al 5, r, t o b.")
-        if answer == "t":
+        if choice == "tools":
             ctx.redirect = ""  # an error inside the tools never sends the user to a step
         _follow_redirect(ctx, slug)

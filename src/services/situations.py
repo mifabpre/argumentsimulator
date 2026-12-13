@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from ..domain._util import utc_now_iso
 from ..domain.debate import DebateConfig
 from ..domain.situation import Situation
-from ..errors import Conflict, InvalidInput
+from ..errors import AppError, Conflict, InvalidInput
 from ..storage.paths import DataLayout, slug_from_input
 from ..storage.situations import SituationStore
 from ._common import MAX_AGENTS, resolve_layout
@@ -87,6 +87,19 @@ def get(slug: str, layout: DataLayout | None = None) -> Situation:
 def list_situations(layout: DataLayout | None = None) -> list[Situation]:
     store = SituationStore(resolve_layout(layout))
     return [store.get(slug) for slug in store.list_slugs()]
+
+
+def list_readable_situations(layout: DataLayout | None = None) -> tuple[list[Situation], list[str]]:
+    """Every readable situation, plus the slugs of the folders that could not be read (additive: never raises)."""
+    store = SituationStore(resolve_layout(layout))
+    found: list[Situation] = []
+    unreadable: list[str] = []
+    for slug in store.list_slugs():
+        try:
+            found.append(store.get(slug))
+        except AppError:
+            unreadable.append(slug)
+    return found, unreadable
 
 
 def show(slug: str, layout: DataLayout | None = None) -> SituationView:

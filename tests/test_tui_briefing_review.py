@@ -95,7 +95,8 @@ def test_review_edits_opinion_stance_and_confidence_and_accepts(
     assert all(alvaro.sources[k].value == "edited" for k in ("opinion", "stance", "confidence"))
     assert alvaro.reviewed and briefing_service.review_get("s", "pepe").reviewed
     assert workspace_status("s").step("briefing").state == "hecho"
-    assert "Quién lo puso" in screen_text(ctx)  # the sources column is shown
+    text = screen_text(ctx)
+    assert "Lo que piensa Álvaro:" in text and "Lo decidió: lo cambiaste tú" in text
 
 
 def test_regenerating_a_reviewed_briefing_asks_first(data_root: Path, make_v2: Callable[..., Any]) -> None:

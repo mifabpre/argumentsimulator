@@ -90,7 +90,10 @@ NOTHING_CHANGED = "No se cambió nada."
 PROGRESS_CALM_LINE = "Cada respuesta suele tardar menos de un minuto. No cierres la ventana."
 
 HUB_TITLE = "Temas de debate"
-HUB_EMPTY = "Todavía no tienes temas de debate. Escribe n para empezar uno."
+HUB_EMPTY = (
+    "Un tema de debate es la situación que quieres simular, por ejemplo una reunión de vecinos. "
+    "Pulsa Enter para crear el primero."
+)
 PERSONAS_EMPTY = "Todavía no tienes personajes. ¿Quieres que la IA cree algunos?"
 PICK_PERSONAS_HELP = "Marca quién participa. Escribe los números, por ejemplo 1, 3."
 ADVANCED_NAMES_LABEL = "Opciones avanzadas (escribir un nombre interno)"
@@ -139,6 +142,123 @@ JOB_INTERRUPTED = (
 LIVE_PANEL_UNAVAILABLE = (
     "Esta ventana no puede mostrar el panel del debate. El debate sigue en modo texto. Todo se guarda igual."
 )
+
+# --------------------------------------------------------------------------- guided workspace (Phase 13)
+
+PRESS_ENTER = "Pulsa Enter para continuar"
+NEXT_PANEL_TITLE = "Lo siguiente"
+MORE_OPTIONS = "Más opciones"
+GUIDED_FOOTER_MORE = "M Más opciones"
+GUIDED_FOOTER_HELP = "? Ayuda"
+GUIDED_FOOTER_BACK = "B Volver"
+WORKSPACE_ENTER_FOOTER = "Enter Seguir con lo que toca"
+BACK_LINE = "Volviste atrás. Lo que ya estaba guardado se conserva."
+QUIT_QUESTION = "¿Salir del programa?"
+UNKNOWN_OPTION = "No entendí esa opción. Escribe el número de una opción, o ? para ver la ayuda."
+
+HUB_QUESTION = "¿Qué quieres hacer?"
+HUB_NEW = "Empezar un tema de debate nuevo"
+HUB_CONTINUE = "Seguir con un tema que ya tengo"
+HUB_COPY = "Copiar un tema de debate"
+HUB_DEMO = "Probar sin inteligencia artificial"
+HUB_HELP = "Ayuda"
+HUB_QUIT = "Salir"
+HUB_CONTINUE_HINT = "Pulsa Enter para seguir con '{title}'"
+HUB_PICK_TOPIC = "¿Con qué tema quieres seguir?"
+HUB_UNREADABLE_TOPIC = "No pude leer un tema de debate (carpeta '{folder}'). Pide ayuda a quien te lo instaló."
+HUB_UNREADABLE_ONLY = "No pude leer tus temas de debate. Pulsa Enter para empezar uno nuevo."
+HUB_HELP_MORE = "Pulsa H para ver la guía completa."
+HUB_NO_TOPICS = "Todavía no tienes temas de debate."
+
+WORKSPACE_MORE_LINE = "1-5) Ir a un paso · R) Empezar de nuevo con los cambios · T) Herramientas"
+WORKSPACE_STEP_OPTION = "1-5) Ir a un paso"
+WORKSPACE_RERUN_OPTION = "R) Empezar de nuevo con los cambios"
+WORKSPACE_TOOLS_OPTION = "T) Herramientas"
+
+CAST_TITLE = "Paso 2 · Personajes"
+CAST_MAKE_WITH_AI = "Crear personajes con ayuda de la IA"
+CAST_USE_EXISTING = "Usar personajes que ya tengo"
+CAST_HOW_QUESTION = "¿Cómo quieres crearlos?"
+CAST_HOW_INVENT = "Que la IA invente varios"
+CAST_HOW_DESCRIBE = "Descríbelo con tus palabras"
+CAST_EDIT = "Cambiar un personaje"
+CAST_PENDING = "Mirar los personajes que faltan por revisar"
+CAST_INTERVIEW = "Probar un personaje con preguntas"
+CAST_COPY = "Hacer una copia de un personaje"
+
+BRIEFING_TITLE = "Paso 3 · Preparación"
+BRIEFING_EXPLANATION = (
+    "Antes del debate, cada personaje se forma una idea sobre el tema. "
+    "Tú puedes dejar que la IA decida o escribir tú lo que piensa."
+)
+BRIEFING_BUILD = "Hacer que la IA piense su punto de partida"
+BRIEFING_OVERRIDES = "Escribir yo lo que piensa alguien"
+BRIEFING_RELATIONS = "Cómo se llevan entre ellos (opcional)"
+BRIEFING_REVIEW = "Revisar lo que pensó cada uno"
+BRIEFING_RERUN = "Empezar de nuevo con los cambios"
+
+REVIEW_TITLE = "Lo que piensa {name}:"
+REVIEW_OPINION = "Opina: {text}"
+REVIEW_STANCE = "Está: {stance}, {confidence}"
+REVIEW_DECIDED_BY = "Lo decidió: {who}"
+REVIEW_OK = "Está bien"
+REVIEW_CHANGE_OPINION = "Cambiar lo que opina"
+REVIEW_CHANGE_STANCE = "Cambiar si está a favor o en contra"
+REVIEW_CHANGE_CONFIDENCE = "Cambiar cuánta seguridad tiene"
+REVIEW_THINK_AGAIN = "Que la IA lo piense otra vez"
+REVIEW_NEXT = "Pasar al siguiente"
+
+TOOLS_TITLE = "Herramientas"
+TOOLS_GROUP_PERSONAS = "Mis personajes"
+TOOLS_GROUP_TOPICS = "Mis temas de debate y debates"
+TOOLS_GROUP_SETTINGS = "Ajustes y mantenimiento"
+TOOLS_SETTINGS_FORM = "Ajustes"
+TOOLS_ASSISTANT = "Configurar la inteligencia artificial"
+TOOLS_MIGRATE = "Arreglar temas de una versión anterior"
+
+# One screen of help per screen: the goal in one sentence and the next key to press.
+HELP_BY_SCREEN: dict[str, str] = {
+    "hub": (
+        "Aquí eliges con qué tema de debate trabajas. "
+        "Pulsa Enter para seguir con el último, o escribe el número de una opción."
+    ),
+    "workspace": (
+        "Aquí ves los cinco pasos del tema y qué falta. "
+        "Pulsa Enter para hacer lo que toca, o M para ver más opciones."
+    ),
+    "situacion": (
+        "En este paso escribes de qué trata el tema y quién participa. "
+        "Escribe el número de lo que quieres cambiar, o B para volver."
+    ),
+    "cast": (
+        "En este paso tienes a los personajes que participan. "
+        "Escribe 1 para crearlos con ayuda de la IA, o 2 para usar los que ya tienes."
+    ),
+    "briefing": (
+        "En este paso cada personaje se forma una idea del tema antes de debatir. "
+        "Escribe 1 para que la IA lo piense, o M para ver más opciones."
+    ),
+    "review": (
+        "Aquí miras lo que piensa un personaje. "
+        "Escribe 1 si está bien, o el número de lo que quieres cambiar."
+    ),
+    "debate": (
+        "En este paso eliges cómo será el debate y lo empiezas. "
+        "Escribe un número para cambiarlo, o pulsa Enter para dejar el valor que se propone."
+    ),
+    "resultado": (
+        "Aquí ves cómo terminó un debate. "
+        "Escribe el número del debate que quieres ver, o B para volver."
+    ),
+    "tools": (
+        "Aquí están las cosas que no son un paso: tus personajes, tus temas y debates, y los ajustes. "
+        "Escribe el número del grupo que quieres abrir."
+    ),
+    "settings": (
+        "Aquí cambias la inteligencia artificial, el programa para escribir y dónde se guardan tus cosas. "
+        "Escribe el número de lo que quieres cambiar."
+    ),
+}
 
 HIDDEN_DEMO_TAG = "(de prueba)"
 LEGACY_TAG = "(guardado con una versión anterior)"
