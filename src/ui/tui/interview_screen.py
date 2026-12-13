@@ -18,10 +18,10 @@ from ...domain.persona import ALL_PARAMS, ARGUMENT_STYLE_ES, Persona
 from ...errors import AppError, InvalidInput
 from ...services import interview as interview_service
 from ...services import situations as situation_service
-from .. import texts
+from .. import scales, texts
 from ..console import agent_style
 from ..input import Cancelled
-from .cast_screen import FIELD_LABELS, REVIEW_FIELDS, _edit_one_field, field_from_answer
+from .cast_screen import REVIEW_FIELDS, _edit_one_field, field_from_answer
 from .context import Context
 
 MAX_QUESTIONS = interview_service.MAX_QUESTIONS
@@ -65,8 +65,11 @@ def _draft_table(persona: Persona) -> Table:
     table.add_column("Valor")
     data = persona.model_dump(mode="json")
     for name in ALL_PARAMS:
-        shown = ARGUMENT_STYLE_ES[persona.argument_style] if name == "argument_style" else data[name]
-        table.add_row(Text(FIELD_LABELS[name].split(" (")[0]), Text(str(shown)))
+        if name == "argument_style":
+            shown = scales.style_phrase(persona.argument_style.value) or ARGUMENT_STYLE_ES[persona.argument_style]
+        else:
+            shown = scales.describe(name, data[name])
+        table.add_row(Text(texts.REVIEW_LABELS[name]), Text(shown))
     for index, line in enumerate(persona.red_lines, start=1):
         table.add_row(Text(f"No acepta {index}"), Text(line))
     if not persona.red_lines:
@@ -170,7 +173,7 @@ def interview_screen(ctx: Context, draft: dict[str, Any], situation_slug: str | 
             )
             if choice == "editar":
                 for number, field_name in enumerate(REVIEW_FIELDS, start=1):
-                    ctx.say(f"  {number}) {FIELD_LABELS[field_name]}")
+                    ctx.say(f"  {number}) {texts.REVIEW_LABELS[field_name]}")
                 try:
                     answer = ctx.prompter.ask_line("Escribe el número de lo que quieres cambiar")
                 except Cancelled:
@@ -179,7 +182,7 @@ def interview_screen(ctx: Context, draft: dict[str, Any], situation_slug: str | 
                 if name is None:
                     ctx.prompter.warn("No entendí esa opción. Escribe el número de lo que quieres cambiar.")
                     continue
-                draft = _edit_one_field(ctx, draft, name)
+                draft = _edit_one_field(ctx, draft, name, direct=answer.strip() in REVIEW_FIELDS)
                 ctx.say("Cambié el dato. Usa r o n para hacer las preguntas otra vez.")
                 _show_draft_only(ctx, draft)
             elif choice == "repetir":

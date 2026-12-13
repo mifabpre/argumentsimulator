@@ -32,7 +32,9 @@ FIN_MARKER = ".fin"
 FAST_RETURN_S = 2.0  # an editor that returns sooner than this probably handed the file to another window
 COMMENT_PREFIX = "#>"
 
-Reader = Callable[[str, Sequence[str] | None], str]
+# A reader takes the prompt and the completions. A TTY reader also takes ``toolbar`` (see ``make_tty_reader``).
+Reader = Callable[..., str]
+Toolbar = Callable[[str], str]
 HELP_WORDS = ("?", "ayuda")
 
 
@@ -52,8 +54,8 @@ class EndOfInput(Cancelled):
     """Input ended (EOF): there is nothing more to read."""
 
 
-def input_reader(prompt: str, completions: Sequence[str] | None = None) -> str:
-    """Plain ``input()`` reader (non-TTY and ``--plain``)."""
+def input_reader(prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None) -> str:
+    """Plain ``input()`` reader (non-TTY and ``--plain``). It ignores ``toolbar``."""
     return input(prompt)
 
 
@@ -68,10 +70,16 @@ def make_tty_reader(history_size: int = 200) -> Reader:
     except Exception:  # NoConsoleScreenBufferError and friends: not a real console
         return input_reader
 
-    def read(prompt: str, completions: Sequence[str] | None = None) -> str:
+    def read(prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None) -> str:
         completer = WordCompleter(list(completions), ignore_case=True) if completions else None
-        return session.prompt(prompt, completer=completer)
+        # ``session.prompt(bottom_toolbar=None)`` keeps the previous toolbar, so set it for every prompt.
+        session.bottom_toolbar = (lambda: toolbar(session.default_buffer.text)) if toolbar is not None else None
+        try:
+            return session.prompt(prompt, completer=completer)
+        finally:
+            session.bottom_toolbar = None
 
+    read.supports_toolbar = True  # type: ignore[attr-defined]
     return read
 
 
@@ -128,9 +136,17 @@ class Prompter:
 
     # ------------------------------------------------------------------ primitives
 
-    def read(self, prompt: str, completions: Sequence[str] | None = None) -> str:
-        """One raw line. Ctrl+C -> ``Cancelled``; EOF -> ``EndOfInput``."""
+    def read(
+        self, prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None
+    ) -> str:
+        """One raw line. Ctrl+C -> ``Cancelled``; EOF -> ``EndOfInput``.
+
+        ``toolbar`` maps the text typed so far to a line shown under the prompt. Only a reader that
+        supports it (the TTY reader) gets it.
+        """
         try:
+            if toolbar is not None and getattr(self._read, "supports_toolbar", False):
+                return self._read(prompt, completions, toolbar=toolbar)
             return self._read(prompt, completions)
         except KeyboardInterrupt:
             self.console.print()
@@ -250,6 +266,51 @@ class Prompter:
             if not lo <= value <= hi:
                 self.warn(f"El valor debe estar entre {lo} y {hi} (recibido: {value}).")
                 continue
+            return value
+
+    def ask_scaled_int(
+        self,
+        label: str,
+        lo: int,
+        hi: int,
+        default: int | None,
+        describe: Callable[[int], str],
+        help_text: str | None = None,
+    ) -> int:
+        """Like ``ask_int``, with the matching word of the number: in a toolbar while the user types.
+
+        Without a toolbar (plain mode) the word is printed after a valid number, for example ``7 = bastante``.
+        """
+
+        def toolbar(text: str) -> str:
+            try:
+                value = int(text.strip())
+            except ValueError:
+                return ""
+            return f"= {describe(value)}" if lo <= value <= hi else ""
+
+        suffix = f" [{default}]" if default is not None else ""
+        has_toolbar = getattr(self._read, "supports_toolbar", False)
+        while True:
+            answer = self.read(f"{label} ({lo}-{hi}){suffix}: ", toolbar=toolbar).strip()
+            if answer.lower() in ("b", "volver"):
+                raise Back
+            if help_text is not None and answer.lower() in HELP_WORDS:
+                self.say(help_text)
+                continue
+            if not answer and default is not None:
+                value = default
+            else:
+                try:
+                    value = int(answer)
+                except ValueError:
+                    self.warn(f"'{answer}' no es un número entero entre {lo} y {hi}.")
+                    continue
+                if not lo <= value <= hi:
+                    self.warn(f"El valor debe estar entre {lo} y {hi} (recibido: {value}).")
+                    continue
+            if not has_toolbar:
+                self.say(f"{value} = {describe(value)}")
             return value
 
     # ------------------------------------------------------------------ multiline

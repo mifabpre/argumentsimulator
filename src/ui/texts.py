@@ -186,6 +186,52 @@ CAST_PENDING = "Mirar los personajes que faltan por revisar"
 CAST_INTERVIEW = "Probar un personaje con preguntas"
 CAST_COPY = "Hacer una copia de un personaje"
 
+# --- review of one character (research.md 11, G20, G21, G27)
+# Labels of the numbered review list, by the stored field. The numbers follow ``REVIEW_FIELDS``.
+REVIEW_LABELS: dict[str, str] = {
+    "name": "Nombre",
+    "archetype": "Quién es (tipo de persona)",
+    "description": "Cómo es (descripción)",
+    "values": "Lo que valora",
+    "speaking_style": "Cómo habla",
+    "red_lines": "Lo que no acepta",
+    "background": "Su historia",
+    "persuasibility": "Se deja convencer",
+    "assertiveness": "Cómo defiende su idea",
+    "verbosity": "Cuánto habla",
+    "emotionality": "Cómo razona",
+    "argument_style": "Cómo convence",
+}
+REVIEW_SAVE = "Guardar"
+REVIEW_TRY = "Probar con preguntas"
+REVIEW_CANCEL = "Cancelar"
+REVIEW_ADVANCED = "Opciones avanzadas"
+REVIEW_PROMPT = "Escribe el número de lo que quieres cambiar"
+REVIEW_UNKNOWN = "No entendí esa opción. Escribe el número de lo que quieres cambiar."
+REVIEW_DEFAULT_NOTE = "(valor inicial: confírmalo o cámbialo)"
+REVIEW_ADVANCED_TITLE = "Opciones avanzadas: nombres internos de cada dato"
+REVIEW_ADVANCED_HINT = "Puedes escribir el nombre interno en lugar del número."
+SCALE_BY_NUMBERS = "Ajustar con números"
+SCALE_NOW = "Ahora"
+SCALE_BACK_HINT = "Escribe b para volver sin cambiar nada."
+STYLE_QUESTION = "¿Cómo convence?"
+LIST_FIELD_HELP = "Escribe un valor por línea. Una línea vacía termina."
+
+
+def scale_issue_line(label: str, raw: object) -> str:
+    """A bad number, in plain words (``Se deja convencer: el valor 15 no sirve. ...``)."""
+    return f"{label}: el valor {raw} no sirve. Elige una palabra o un número del 0 al 10."
+
+
+def style_issue_line(label: str, raw: object) -> str:
+    """A bad argument style, in plain words."""
+    return f"{label}: el valor {raw} no sirve. Elige una de las cuatro formas de convencer."
+
+
+def scale_missing_line(label: str) -> str:
+    """A parameter that has no value yet; saving would keep the initial one."""
+    return f"{label}: falta confirmarlo; si guardas así, se queda el valor inicial."
+
 BRIEFING_TITLE = "Paso 3 · Preparación"
 BRIEFING_EXPLANATION = (
     "Antes del debate, cada personaje se forma una idea sobre el tema. "

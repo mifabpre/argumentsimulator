@@ -39,7 +39,7 @@ def test_option_i_of_the_cast_step_interviews_an_agent_and_saves_nothing(
     assert "Pregúntale lo que quieras para ver cómo responde. Esto no es un debate y no se guarda." in text
     assert "Respuesta de Pepe." in text and "Respuesta de 18 letras (máximo" in text
     assert "⚑ Dijo algo que no acepta:" in text
-    assert "No acepta 1" in text and "cuánto se deja convencer" in text
+    assert "No acepta 1" in text and "Se deja convencer" in text
     assert any("¿Quieres que conozca el tema y sus secretos?" in prompt for prompt in reader.prompts)
     assert runtime.closed and len(runtime.calls) == 2
     assert (data_root / "cast" / "pepe.json").read_bytes() == before

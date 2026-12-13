@@ -23,11 +23,13 @@ from rich.text import Text
 
 from ..domain.debate import DebateRecord, Outcome, Vote
 from ..domain.events import Event
+from ..domain.persona import ARGUMENT_STYLE_ES, PARAM_LABELS_ES
 from ..domain.relations import Relation, RelationSet, kind_label
 from ..domain.stance import display_stance
 from ..engine.compare import DebateComparison, FieldDiff, TrajectoryStep, counts_text
 from ..engine.replay import END_REASON_ES, STATUS_ES, conversation_label, describe_event
 from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
+from . import scales
 from .console import MODERATOR_STYLE, THEME, agent_styles
 from .texts import (
     STEP_TITLES,
@@ -296,8 +298,8 @@ _PLAIN_PATHS = {
     "run_id": "Intento", "model": "Inteligencia artificial", "demo": "De prueba",
     "postura inicial": "Si estaba a favor o en contra al empezar", "confianza inicial": "Seguridad al empezar",
     "override de postura": "Postura que decidiste", "override de confianza": "Seguridad que decidiste",
-    "override de opinión": "Opinión que decidiste", "persuasibilidad": "Cuánto se deja convencer",
-    "asertividad": "Cómo defiende su idea", "verbosidad": "Cuánto habla", "emocionalidad": "Razón o sentimiento",
+    "override de opinión": "Opinión que decidiste", "persuasibilidad": "Se deja convencer",
+    "asertividad": "Cómo defiende su idea", "verbosidad": "Cuánto habla", "emocionalidad": "Cómo razona",
     "estilo argumental": "Cómo convence", "líneas rojas": "Lo que no acepta",
 }
 _PLAIN_TRAJECTORY = {"inicial": "al empezar", "pleno": "reunión general", "voto": "voto"}
@@ -310,6 +312,20 @@ def _plain_path(path: str, words: _CompareWords) -> str:
     if path in _PLAIN_PATHS:
         return _PLAIN_PATHS[path]
     return path[:1].upper() + path[1:]
+
+
+_PARAM_BY_LABEL = {label: name for name, label in PARAM_LABELS_ES.items()}
+_STYLE_BY_DISPLAY = {display: token.value for token, display in ARGUMENT_STYLE_ES.items()}
+
+
+def _param_words(path: str, value: str) -> str:
+    """A personality value of a comparison row as a word with its number (``poco (3)``), else unchanged."""
+    name = _PARAM_BY_LABEL.get(path)
+    if name in scales.SCALES and value.isdigit() and 0 <= int(value) <= 10:
+        return scales.describe(name, int(value))
+    if name == "argument_style":
+        return scales.style_phrase(_STYLE_BY_DISPLAY.get(value, "")) or value
+    return value
 
 
 def _plain_value(value: str, words: _CompareWords) -> str:
@@ -488,7 +504,10 @@ def comparison_tables(
         table = _compare_table("", w)
         label = functools.partial(_agent_label, agent.agent, names, styles, words=w)
         for row in [*agent.param_diffs, *(agent.param_same if show_all else [])]:
-            _compare_row(table, label(row.path), row.left, row.right, show_all)
+            left, right = (_param_words(row.path, row.left), _param_words(row.path, row.right)) if friendly else (
+                row.left, row.right
+            )
+            _compare_row(table, label(row.path), left, right, show_all)
         _compare_row(
             table, label(w.trajectory), _trajectory_text(agent.trajectory_left, w),
             _trajectory_text(agent.trajectory_right, w), show_all,

@@ -35,7 +35,7 @@ def test_create_from_a_description_reviews_every_value_then_saves(
     cast_screen(ctx, "s")
     text = screen_text(ctx)
     assert "La IA te propone este personaje: Lucía. Todavía no está guardado." in text
-    assert "cuánto se deja convencer" in text and "cómo convence" in text  # every field is shown for review
+    assert "Se deja convencer: normal (4)" in text and "Cómo convence: citando a quien sabe" in text  # every field is shown for review
     assert "persuasibility" not in text and "lucia" not in text.replace("Lucía", "")
     assert saved(data_root, "lucia")["params_reviewed"] is True
     assert "lucia" in situation_service.get("s").agents
