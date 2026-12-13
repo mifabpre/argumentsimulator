@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 from ...config import load_config
+from ...platform_support import open_folder_command, system_name
 from ...services import cast as cast_service
 from ...services import debates as debate_service
 from ...services import situations as situation_service
 from ...services.workspace import workspace_status
 from ...storage.migration import migrate_legacy
 from ...storage.paths import DataLayout
+from ...storage.settings import SettingsStore
 from ..input import Cancelled, resolve_editor
 from ..render import persona_table
 from .cast_screen import duplicate_flow, edit_flow
 from .compare_screen import compare_flow
 from .context import Context, guarded
 from .replay_screen import replay_screen
+from .setup_screen import model_setup, setup_assistant
 from .situation_screen import duplicate_situation, list_templates
 
 
@@ -84,18 +89,81 @@ def run_migration(ctx: Context) -> None:
         ctx.say(f"{len(report.migrated)} situación(es) migrada(s).")
 
 
-def show_settings(ctx: Context) -> None:
-    config = load_config()
-    ctx.say(f"Modelo: {config.model}  (cambia con --model u OPENCODE_MODEL)")
+def _editor_label() -> str:
     editor = resolve_editor()
     if editor is None:
-        shown = "ninguno (se usa el bloque terminado en .fin)"
+        return "Escribir aquí, en esta ventana"
+    command = Path(editor.argv[0]).name if editor.argv else ""
+    return f"{editor.label_es} ({command})" if command and command != editor.label_es else editor.label_es
+
+
+def _change_editor(ctx: Context, store: SettingsStore) -> None:
+    choice = ctx.prompter.choose(
+        "Programa para escribir textos",
+        [
+            ("system", "El editor del sistema"),
+            ("here", "Escribir aquí, en esta ventana"),
+            ("other", "Otro programa (escribe su comando)"),
+        ],
+    )
+    settings = store.load()
+    if choice == "system":
+        settings.editor = None
+    elif choice == "here":
+        settings.editor = "none"
     else:
-        command = Path(editor.argv[0]).name if editor.argv else ""
-        shown = f"{editor.label_es} ({command})" if command and command != editor.label_es else editor.label_es
-    ctx.say(f"Editor: {shown}  (ARGSIM_EDITOR, settings.json, VISUAL o EDITOR)")
+        settings.editor = ctx.prompter.ask_line("Comando del programa").strip()
+    store.save(settings)
+    ctx.say("Guardado.")
+
+
+def _open_data_folder(ctx: Context, folder: Path) -> None:
+    command = open_folder_command(system_name(), folder, shutil.which)
+    if command is None:
+        ctx.say(f"No pude abrir la carpeta desde aquí. Está en: {folder}")
+        return
+    try:
+        subprocess.run(command, check=False)
+    except OSError:
+        ctx.say(f"No pude abrir la carpeta desde aquí. Está en: {folder}")
+
+
+def show_advanced_settings(ctx: Context) -> None:
+    config = load_config()
+    ctx.say(f"Modelo: {config.model}  (--model, OPENCODE_MODEL o settings.json)")
+    ctx.say(f"Editor: {_editor_label()}  (ARGSIM_EDITOR, settings.json, VISUAL o EDITOR)")
     ctx.say(f"Carpeta de datos: {config.data_root}  (--data-root o ARGSIM_HOME)")
-    ctx.say(f"Registro: {config.data_root / 'logs' / 'argsim.log'}")
+    ctx.say(f"Registro: {DataLayout(config.data_root).logs_dir / 'argsim.log'}")
+
+
+def show_settings(ctx: Context) -> None:
+    """The form "Ajustes": model, text editor, data folder, advanced options and the assistant."""
+    while True:
+        config = load_config()
+        store = SettingsStore(DataLayout(config.data_root))
+        try:
+            choice = ctx.prompter.choose(
+                "Ajustes",
+                [
+                    ("model", f"1) Inteligencia artificial: {config.model} · Cambiar"),
+                    ("editor", f"2) Programa para escribir textos: {_editor_label()} · Cambiar"),
+                    ("folder", f"3) Dónde se guardan tus cosas: {config.data_root} · Abrir la carpeta"),
+                    ("advanced", "4) Opciones avanzadas"),
+                    ("assistant", "5) Configurar la inteligencia artificial (asistente)"),
+                ],
+            )
+        except Cancelled:
+            return
+        if choice == "model":
+            guarded(ctx, lambda: model_setup(ctx, store))  # noqa: B023 (runs immediately inside this loop turn)
+        elif choice == "editor":
+            guarded(ctx, lambda: _change_editor(ctx, store))  # noqa: B023
+        elif choice == "folder":
+            _open_data_folder(ctx, config.data_root)
+        elif choice == "advanced":
+            show_advanced_settings(ctx)
+        else:
+            guarded(ctx, lambda: setup_assistant(ctx, store))  # noqa: B023
 
 
 def tools_menu(ctx: Context) -> None:
@@ -115,6 +183,7 @@ def tools_menu(ctx: Context) -> None:
                     ("plantillas", "Ver plantillas de situación"),
                     ("migrar", "Migrar situaciones antiguas"),
                     ("ajustes", "Ajustes (modelo, editor, carpeta de datos)"),
+                    ("asistente", "Configurar la inteligencia artificial (asistente)"),
                 ],
             )
         except Cancelled:
@@ -131,5 +200,6 @@ def tools_menu(ctx: Context) -> None:
             "comparar": lambda: compare_flow(ctx),
             "migrar": lambda: run_migration(ctx),
             "ajustes": lambda: show_settings(ctx),
+            "asistente": lambda: setup_assistant(ctx, SettingsStore(DataLayout(load_config().data_root))),
         }
         guarded(ctx, actions[choice])

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from rich import box
 from rich.markup import escape
 from rich.table import Table
@@ -17,8 +19,11 @@ from ...services.briefing import BuildReport
 from ...services.debates import prepare_rerun
 from ...services.workspace import workspace_status
 from ...storage.personas import PersonaStore
+from ..friendly import ASK_THE_INSTALLER
 from ..input import Cancelled
 from .context import Context, guarded
+
+logger = logging.getLogger(__name__)
 
 STANCE_OPTIONS = [("a favor", "a favor"), ("en contra", "en contra"), ("abstencion", "abstención")]
 
@@ -48,7 +53,7 @@ def show_briefing(ctx: Context, briefing: Briefing, name: str) -> None:
     table.add_column("Valor")
     table.add_column("Origen", no_wrap=True)
     if not briefing.ok:
-        table.add_row("estado", f"FALLIDO: {escape(briefing.error)}", "", style="red")
+        table.add_row("estado", "no pudo pensar", "", style="red")
     stance = display_stance(briefing.initial_stance) if briefing.initial_stance else "sin postura"
     confidence = "-" if briefing.initial_confidence is None else str(briefing.initial_confidence)
     table.add_row("opinión", escape(briefing.opinion or "(vacía)"), _source(briefing, "opinion"))
@@ -116,19 +121,39 @@ def _set_override(ctx: Context, slug: str, agent: str, field: str) -> None:
 # ----------------------------------------------------------------------------- build
 
 
-def report_build(ctx: Context, report: BuildReport) -> None:
+def report_build(ctx: Context, report: BuildReport, slug: str = "", names: dict[str, str] | None = None) -> None:
+    """Say what a build produced. A failed briefing gets a plain text; the raw error goes to the log."""
+    names = names or {}
     ctx.say(f"Ejecución {report.run_id}: {len(report.briefing_set.briefings)} briefing(s) guardado(s).")
     for agent, error in report.failed.items():
-        ctx.prompter.warn(f"Falló el briefing de '{agent}': {error}")
+        logger.warning("briefing of %r failed in situation %r: %s", agent, slug, error)
+        count = ctx.briefing_failures.get((slug, agent), 0) + 1
+        ctx.briefing_failures[(slug, agent)] = count
+        if count >= 2:
+            ctx.prompter.warn(f"Sigue sin funcionar. {ASK_THE_INSTALLER}")
+        else:
+            ctx.prompter.warn(
+                f"No pude hacer pensar a {names.get(agent, agent)}. Esto casi siempre es un problema "
+                "de conexión con la IA. Pulsa Enter para intentarlo otra vez."
+            )
+    for agent in report.briefing_set.briefings:  # a character that now works starts counting again
+        if agent not in report.failed:
+            ctx.briefing_failures.pop((slug, agent), None)
     if report.failed:
         ctx.say("Puedes reintentarlo desde este mismo paso (b) o regenerar un agente al revisar.")
     if report.draft:
-        ctx.prompter.warn(f"La ejecución {report.run_id} quedó como borrador porque fallaron algunos briefings.")
+        ctx.prompter.warn(
+            "Algunos personajes no pudieron pensar su punto de partida. Lo que salió bien está guardado."
+        )
     if not report.switched:
-        ctx.prompter.warn("La ejecución nueva no se activó: ningún briefing salió bien; sigue la anterior.")
+        ctx.prompter.warn(
+            "Ningún personaje pudo pensar su punto de partida. Sigue valiendo la preparación anterior."
+        )
 
 
 def build_flow(ctx: Context, slug: str, new_run: bool = False) -> None:
+    if not ctx.require_model("build the briefings"):
+        return
     status = workspace_status(slug)
     names = agent_names(slug)
     situation = situation_service.get(slug)
@@ -163,7 +188,7 @@ def build_flow(ctx: Context, slug: str, new_run: bool = False) -> None:
     except KeyboardInterrupt:
         ctx.say("Interrumpido. Los briefings ya generados quedaron guardados.")
         return
-    report_build(ctx, report)
+    report_build(ctx, report, slug, names)
 
 
 # ----------------------------------------------------------------------------- review
@@ -216,11 +241,13 @@ def _review_action(ctx: Context, slug: str, agent: str, names: dict[str, str], c
     elif choice == "confidence":
         briefing_service.review_update(slug, agent, confidence=ctx.prompter.ask_int("Confianza", 0, 100))
     elif choice == "regen":
+        if not ctx.require_model("regenerate a briefing"):
+            return None
         if briefing.reviewed and not ctx.prompter.confirm("Este briefing ya está revisado. ¿Regenerarlo y perder los cambios?"):
             return None
         with ctx.runtime() as runtime, ctx.progress(names) as progress:
             report = briefing_service.regenerate_agent(slug, agent, runtime, progress=progress)
-        report_build(ctx, report)
+        report_build(ctx, report, slug, names)
         return None
     ctx.say("Guardado.")
     return None

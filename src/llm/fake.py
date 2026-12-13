@@ -221,6 +221,8 @@ class DemoScript:
 
         from . import prompts
 
+        if prompt == prompts.HEALTH_CHECK_PROMPT:
+            return "ok"
         if prompt.startswith(prompts.RELATIONS_PROPOSAL_HEADER):
             return self._relations_proposal(prompt)
         if prompt.startswith(prompts.INTERVIEW_HEADER):

@@ -9,9 +9,11 @@ from __future__ import annotations
 class AppError(Exception):
     """Base class for errors whose message is meant for the user (Spanish)."""
 
-    def __init__(self, message_es: str):
+    def __init__(self, message_es: str, *, code: str = "", details: str = ""):
         super().__init__(message_es)
         self.message_es = message_es
+        self.code = code  # a stable key (for example ``llm_call_failed``) the screens translate
+        self.details = details  # the raw technical text, shown only behind "Detalles técnicos"
 
     def __str__(self) -> str:
         return self.message_es

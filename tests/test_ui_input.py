@@ -362,9 +362,11 @@ def test_the_settings_screen_shows_the_label_and_the_configured_command(monkeypa
     from src.ui.tui import tools
 
     monkeypatch.setenv("ARGSIM_EDITOR", "myedit --wait")
-    ctx, _ = make_ctx([])
+    ctx, _ = make_ctx(["4"])  # the advanced options show the exact lines
     tools.show_settings(ctx)
-    assert "Editor: el editor (myedit)" in ctx.console.export_text()
+    text = ctx.console.export_text()
+    assert "2) Programa para escribir textos: el editor (myedit)" in text
+    assert "Editor: el editor (myedit)" in text
 
 
 def test_the_crash_message_never_raises_on_an_ascii_only_console(monkeypatch: pytest.MonkeyPatch) -> None:

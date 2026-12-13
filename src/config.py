@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from collections.abc import Mapping
@@ -11,13 +10,19 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from .storage.settings import (  # noqa: F401 (re-exported for the callers of ``config``)
+    SETTINGS_FILE_NAME,
+    UserSettings,
+    load_settings,
+    save_settings,
+    settings_path,
+)
+
 DEFAULT_MODEL = "opencode/deepseek-v4-flash"
 DEFAULT_LLM_TIMEOUT_S = 300.0
 DEFAULT_SERVER_TIMEOUT_S = 60.0
 DEFAULT_LOG_LEVEL = "INFO"
 DEMO_MODEL = "demo"  # stored as the model of every record produced with --fake
-
-SETTINGS_FILE_NAME = "settings.json"
 
 logger = logging.getLogger(__name__)
 
@@ -41,51 +46,15 @@ class AppConfig(BaseModel):
     demo: bool = False  # --fake: every LLM call is simulated; nothing real is involved
 
 
-class UserSettings(BaseModel):
-    """The user's saved choices (``<data_root>/settings.json``). Never holds a key or a token."""
-
-    model_config = ConfigDict(extra="allow")  # unknown fields survive a load and a save
-
-    schema_version: int = 1
-    model: str | None = None
-    editor: str | None = None
-
-
-def settings_path(data_root: Path) -> Path:
-    """Where the user settings live: inside the data root."""
-    return Path(data_root) / SETTINGS_FILE_NAME
-
-
-def load_settings(data_root: Path) -> UserSettings:
-    """Read the settings file. A missing or damaged file gives the defaults; never raises."""
-    path = settings_path(data_root)
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return UserSettings()
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("Cannot read %s (%s); using the defaults.", path, exc)
-        return UserSettings()
-    try:
-        return UserSettings.model_validate(json.loads(text))
-    except ValueError as exc:  # JSONDecodeError and pydantic ValidationError are ValueErrors
-        logger.warning("Damaged settings file %s (%s); using the defaults.", path, exc)
-        return UserSettings()
-
-
-def save_settings(data_root: Path, settings: UserSettings) -> Path:
-    """Write the settings file atomically (unknown fields included) and return its path."""
-    from .storage.jsonio import write_json_atomic
-
-    path = settings_path(data_root)
-    write_json_atomic(path, settings.model_dump(mode="json"))
-    return path
-
-
 def set_cli_overrides(overrides: Mapping[str, Any] | None) -> None:
     """Remember CLI flags so ``load_config()`` calls anywhere see them."""
     _cli_overrides.clear()
     _cli_overrides.update({k: v for k, v in (overrides or {}).items() if v is not None})
+
+
+def enable_demo() -> None:
+    """Turn the demo mode on for this process and keep the other CLI overrides."""
+    _cli_overrides["demo"] = True
 
 
 def _env_float(name: str, default: float) -> float:

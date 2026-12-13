@@ -40,6 +40,7 @@ def _situation_rows(ctx: Context) -> list[tuple[str, str, str]]:
 
 def show_start(ctx: Context, rows: list[tuple[str, str, str]]) -> None:
     ctx.demo_banner()
+    ctx.health_banner(hub=True)
     table = Table(title="Situaciones", box=box.SIMPLE_HEAD, title_justify="left")
     table.add_column("#", justify="right")
     table.add_column("Situación")
@@ -47,7 +48,20 @@ def show_start(ctx: Context, rows: list[tuple[str, str, str]]) -> None:
     for index, (_slug, title, summary) in enumerate(rows, start=1):
         table.add_row(str(index), escape(title), escape(summary))
     ctx.console.print(table if rows else "Todavía no hay situaciones. Crea una con 'n'.")
-    ctx.menu("Número) abrir · n) nueva situación · d) duplicar una situación · t) herramientas · h) ayuda · q) salir")
+    ctx.menu("Número) abrir · n) nueva situación · d) duplicar una situación · t) herramientas · p) Probar sin inteligencia artificial · h) ayuda · q) salir")
+
+
+def start_demo(ctx: Context) -> None:
+    """Switch this session to the demo: every model call is simulated and records get the model ``demo``."""
+    from ...config import enable_demo
+    from ...llm.fake import demo_runtime
+
+    enable_demo()
+    ctx.demo = True
+    ctx.runtime_factory = demo_runtime
+    ctx.debate_runtime_factory = None
+    if ctx.health is not None:
+        ctx.health.mark_demo()
 
 
 def run_tui(ctx: Context) -> int:
@@ -75,6 +89,8 @@ def run_tui(ctx: Context) -> int:
             return 0
         if lowered in ("h", "ayuda"):
             ctx.say(HELP)
+        elif lowered == "p":
+            start_demo(ctx)
         elif lowered == "t":
             guarded(ctx, lambda: tools_menu(ctx))
         elif lowered == "n":
@@ -90,4 +106,4 @@ def run_tui(ctx: Context) -> int:
         elif any(slug == answer for slug, _, _ in rows):
             workspace_screen(ctx, answer)
         elif answer:
-            ctx.prompter.warn("Opción no reconocida. Escribe el número de una situación, n, d, t, h o q.")
+            ctx.prompter.warn("Opción no reconocida. Escribe el número de una situación, n, d, t, p, h o q.")

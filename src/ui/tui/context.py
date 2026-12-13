@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -10,10 +11,28 @@ from typing import Any
 
 from rich.console import Console
 
+from ...config import load_config
 from ...errors import AppError
+from ...services.model_check import HealthMonitor, TrackedRuntime
+from ...storage.paths import DataLayout
 from .. import console as ui_console
-from ..input import Cancelled, Prompter
+from ..friendly import friendly
+from ..input import Cancelled, EndOfInput, Prompter
 from ..progress import ServiceProgress
+
+DEMO_BANNER_TUI = "PRUEBA: las respuestas son inventadas. No vienen de una inteligencia artificial real."
+MODEL_DOWN_LINE = (
+    "La IA no responde ahora. Puedes escribir temas, editar personajes y ver resultados. "
+    "Para crear personajes, preparar o debatir, pide ayuda a quien te lo instaló."
+)
+MODEL_CHECKING_LINE = "Comprobando que la IA responde..."
+MODEL_NEEDED_QUESTION = (
+    "Esto necesita la inteligencia artificial, y ahora no responde. "
+    "Pide ayuda a quien te lo instaló. ¿Quieres intentarlo igual?"
+)
+DETAILS_PROMPT = "Pulsa Enter para seguir · D Detalles técnicos"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -31,10 +50,21 @@ class Context:
     session_factory: Callable[[], Any] | None = None
     clock: Callable[[], float] | None = None
     notes: list[str] = field(default_factory=list)
+    # The model health (None: no start check). Each real model call updates it.
+    health: HealthMonitor | None = None
+    # Builds a runtime for an explicit model id (the setup test uses the model being chosen).
+    trial_runtime_factory: Callable[[str], Any] | None = None
+    # Failed briefings per (situation, agent) in this session: the second failure gets another text.
+    briefing_failures: dict[tuple[str, str], int] = field(default_factory=dict)
+
+    def _tracked(self, runtime: Any) -> Any:
+        if self.health is None or self.demo:
+            return runtime
+        return TrackedRuntime(runtime, self.health)
 
     @contextmanager
     def runtime(self) -> Iterator[Any]:
-        runtime = self.runtime_factory()
+        runtime = self._tracked(self.runtime_factory())
         try:
             yield runtime
         finally:
@@ -42,7 +72,28 @@ class Context:
 
     def open_debate_runtime(self) -> Any:
         """A NEW runtime for a debate. The caller closes it with ``close_when_stopped``."""
-        return (self.debate_runtime_factory or self.runtime_factory)()
+        return self._tracked((self.debate_runtime_factory or self.runtime_factory)())
+
+    def health_banner(self, hub: bool = False) -> None:
+        """The yellow line while the model does not respond; on the hub also the dim 'checking' line."""
+        if self.health is None or self.demo:
+            return
+        state = self.health.state().state
+        if state == "failed":
+            ui_console.warn(self.console, MODEL_DOWN_LINE)
+        elif state == "unknown" and hub:
+            ui_console.hint(self.console, MODEL_CHECKING_LINE)
+
+    def require_model(self, action_es: str) -> bool:
+        """Before an action that needs the model: warn when the model failed, default answer No.
+
+        ``action_es`` names the action (for the log). With the state ``unknown``, ``ok``,
+        ``demo`` or no start check there is no question.
+        """
+        if self.health is None or self.demo or self.health.state().state != "failed":
+            return True
+        logger.info("the model is down; asking before: %s", action_es)
+        return self.prompter.confirm(MODEL_NEEDED_QUESTION, default=False)
 
     def progress(self, names: dict[str, str] | None = None, verb: str = "está pensando") -> ServiceProgress:
         kwargs: dict[str, Any] = {"names": names, "verb": verb, "plain": self.plain or None}
@@ -51,15 +102,31 @@ class Context:
         return ServiceProgress(self.console, **kwargs)
 
     def error(self, exc: BaseException) -> None:
+        """Show an error. ``--plain`` prints ``message_es``; the screens print a plain text."""
         message = exc.message_es if isinstance(exc, AppError) else str(exc)
-        ui_console.error(self.console, message)
+        plain_message = None if self.plain else friendly(exc)
+        if plain_message is None or not plain_message.next_step:
+            ui_console.error(self.console, message)
+            return
+        ui_console.error(self.console, plain_message.text)
+        self.say(plain_message.next_step)
+        self.offer_details([plain_message.details, message, f"Registro: {DataLayout(load_config().data_root).logs_dir / 'argsim.log'}"])
+
+    def offer_details(self, lines: list[str]) -> None:
+        """Wait for Enter; the key D prints the technical lines first."""
+        try:
+            answer = self.prompter.read(f"{DETAILS_PROMPT}: ")
+        except (Cancelled, EndOfInput):
+            return
+        if answer.strip().lower() == "d":
+            for line in lines:
+                if line:
+                    self.say(line)
 
     def demo_banner(self) -> None:
-        """Print the MODO DEMO notice (nothing when not in demo mode)."""
+        """Print the demo notice (nothing when not in demo mode)."""
         if self.demo:
-            from ...llm.fake import DEMO_BANNER
-
-            ui_console.warn(self.console, f"MODO DEMO · {DEMO_BANNER}")
+            ui_console.warn(self.console, DEMO_BANNER_TUI)
 
     def say(self, text: str = "") -> None:
         self.console.print(text, markup=False)
@@ -79,6 +146,7 @@ class Context:
         except AppError:
             title = None
         self.console.print(breadcrumb_text(step_key, title))
+        self.health_banner()
 
     def pause(self, message: str = "Pulsa Enter para continuar") -> None:
         """Wait for Enter; Ctrl+C or EOF just continue."""

@@ -63,7 +63,7 @@ def test_a_failed_briefing_is_reported_and_only_the_failed_one_is_retried(
     runtime = FakeRuntime({"one_shot": [reply(), "basura"]})
     ctx, _ = make_ctx(["g", "b"], runtime=runtime)
     briefing_screen(ctx, "s")
-    assert "Falló el briefing de 'pepe'" in screen_text(ctx)
+    assert "No pude hacer pensar a" in screen_text(ctx)
     assert workspace_status("s").step("briefing").reason_es.startswith("1 fallido")
 
     retry = FakeRuntime({"one_shot": [reply("en contra", 40)]})

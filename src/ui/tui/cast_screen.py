@@ -110,6 +110,8 @@ def review_persona(
         if answer == "entrevista":
             from .interview_screen import interview_screen
 
+            if not ctx.require_model("interview a character"):
+                continue
             try:
                 draft = interview_screen(ctx, draft, situation_slug)
             except AppError as exc:
@@ -168,6 +170,8 @@ def _show_status(ctx: Context, slug: str) -> None:
 
 
 def generate_flow(ctx: Context, slug: str | None) -> None:
+    if not ctx.require_model("generate characters"):
+        return
     count = ctx.prompter.ask_int("¿Cuántos personajes generar?", 1, 12, default=4)
     with ctx.runtime() as runtime:
         with ctx.progress(verb="está generando el elenco") as progress:
@@ -183,6 +187,8 @@ def generate_flow(ctx: Context, slug: str | None) -> None:
 
 def propose_flow(ctx: Context, slug: str | None, initial: str = "") -> str | None:
     """Propose, review and save a persona. Returns its slug when saved, else None."""
+    if not ctx.require_model("propose a character"):
+        return None
     description = ctx.prompter.ask_multiline("Describe al personaje con tus palabras", initial=initial)
     if description is None:
         ctx.say("Descripción vacía: se cancela.")
@@ -247,6 +253,8 @@ def interview_flow(ctx: Context, slug: str) -> None:
     """Interview one agent of the situation (a test: nothing is saved unless the user asks)."""
     from .interview_screen import interview_screen
 
+    if not ctx.require_model("interview a character"):
+        return
     store = PersonaStore(resolve_layout())
     options: list[tuple[str, str]] = []
     for agent in situation_service.get(slug).agents:

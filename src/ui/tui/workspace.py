@@ -66,6 +66,7 @@ def workspace_screen(ctx: Context, slug: str) -> None:
             ctx.error(exc)
             return
         ctx.demo_banner()
+        ctx.health_banner()
         ctx.console.print(workspace_panel(status))
         ctx.menu("Enter) siguiente paso sugerido · 1-5) abrir un paso · r) re-ejecutar · t) herramientas · b) volver")
         try:

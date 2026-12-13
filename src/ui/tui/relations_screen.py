@@ -172,6 +172,8 @@ def _review_proposals(
 
 
 def _propose(ctx: Context, slug: str, names: dict[str, str], gate: _Confirmation) -> None:
+    if not ctx.require_model("propose relations"):
+        return
     ctx.say("La IA verá el brief y el nombre, arquetipo y valores de cada personaje. No verá ningún texto privado.")
     progress = ctx.progress({"relaciones": "Las relaciones"}, verb="se están proponiendo")
     try:

@@ -601,3 +601,7 @@ def build_relations_proposal_prompt(brief: str, agents: list[Persona]) -> str:
         "source y target deben ser distintos. Como mucho una relación por cada par (source, target). "
         "Si no hay ninguna clara, devuelve []. Escribe la nota en el idioma del brief."
     )
+
+
+# The only prompt of the start check: one cheap call that proves the model answers.
+HEALTH_CHECK_PROMPT = "Responde solo con la palabra: ok"

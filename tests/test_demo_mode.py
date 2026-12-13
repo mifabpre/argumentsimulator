@@ -88,10 +88,10 @@ def test_the_tui_screens_and_the_live_panel_show_the_demo_banner() -> None:
 
     ctx, _ = make_ctx(demo=True)
     show_start(ctx, [])
-    assert "MODO DEMO" in screen_text(ctx)
+    assert "PRUEBA: las respuestas son inventadas" in screen_text(ctx)
     plain_ctx, _ = make_ctx()
     show_start(plain_ctx, [])
-    assert "MODO DEMO" not in screen_text(plain_ctx)
+    assert "PRUEBA" not in screen_text(plain_ctx)
 
     view = DebateView()
     view.demo = True

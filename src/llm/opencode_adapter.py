@@ -129,7 +129,9 @@ class OpencodeRuntime:
         if Opencode is None:
             raise OpencodeError(
                 "Falta un componente del programa (opencode-py). Vuelve a hacer la instalación "
-                "(mira LEEME.txt) o pide ayuda a quien te lo instaló."
+                "(mira LEEME.txt) o pide ayuda a quien te lo instaló.",
+                code="llm_sdk_missing",
+                details="The opencode SDK package is not installed.",
             )
         try:
             self._ai = Opencode(
@@ -144,7 +146,9 @@ class OpencodeRuntime:
             logger.warning("could not start the opencode server: %s", exc)
             raise OpencodeError(
                 f"No se pudo iniciar el servidor de opencode: {exc}. "
-                "Comprueba que el binario 'opencode' está en PATH y reintenta."
+                "Comprueba que el binario 'opencode' está en PATH y reintenta.",
+                code="llm_start_failed",
+                details=str(exc),
             ) from exc
         self._disable_sdk_retries()
 
@@ -185,7 +189,9 @@ class OpencodeRuntime:
             )
             raise OpencodeError(
                 f"Falló la llamada al modelo: {exc}. Comprueba el nombre del modelo "
-                f"('{self.model}') y tus credenciales de opencode, y reintenta."
+                f"('{self.model}') y tus credenciales de opencode, y reintenta.",
+                code="llm_call_failed",
+                details=str(exc),
             ) from exc
 
         elapsed = time.monotonic() - started
@@ -194,7 +200,9 @@ class OpencodeRuntime:
             logger.warning("llm call returned an empty reply label=%r after %.1fs", label, elapsed)
             raise OpencodeError(
                 "El modelo devolvió una respuesta vacía. Esto suele significar que la "
-                "petición upstream fue rechazada. Reintenta o prueba otro modelo con --model."
+                "petición upstream fue rechazada. Reintenta o prueba otro modelo con --model.",
+                code="llm_empty_reply",
+                details="The model returned an empty reply.",
             )
         logger.debug(
             "llm call ok label=%r duration=%.2fs prompt_chars=%d reply_chars=%d",
@@ -210,7 +218,9 @@ class OpencodeRuntime:
             raw = self._ai.create_session()
         except Exception as exc:  # pragma: no cover - environment dependent
             raise OpencodeError(
-                f"No se pudo crear una sesión para '{label}': {exc}. Reintenta."
+                f"No se pudo crear una sesión para '{label}': {exc}. Reintenta.",
+                code="llm_start_failed",
+                details=str(exc),
             ) from exc
         return OpencodeSession(self, raw, label)
 
@@ -221,5 +231,7 @@ class OpencodeRuntime:
         try:
             raw = self._ai.create_session()
         except Exception as exc:  # pragma: no cover - environment dependent
-            raise OpencodeError(f"No se pudo crear una sesión: {exc}. Reintenta.") from exc
+            raise OpencodeError(
+                f"No se pudo crear una sesión: {exc}. Reintenta.", code="llm_start_failed", details=str(exc)
+            ) from exc
         return self.send(raw, prompt, label="one_shot")

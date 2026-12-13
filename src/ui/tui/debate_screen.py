@@ -431,6 +431,8 @@ def start_debate_flow(ctx: Context, slug: str, start: Callable[..., object] | No
     """Settings -> confirm if briefings are unreviewed -> prepare -> run the debate screen."""
     ctx.breadcrumb(slug, "debate")
     try:
+        if not ctx.require_model("start a debate"):
+            return
         settings = settings_form(ctx, slug)
         prepared = debate_service.prepare_debate(slug, settings)
         if prepared.unreviewed and not ctx.prompter.confirm(

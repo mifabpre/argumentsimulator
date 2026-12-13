@@ -1455,6 +1455,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_tlist = transcript_sub.add_parser("list", help="listar debates guardados")
     p_tlist.set_defaults(func=cmd_transcript_list)
 
+    p_setup = sub.add_parser("setup", help="configurar la inteligencia artificial (para quien instala)")
+    p_setup.add_argument("--check", action="store_true", help="probar el modelo con una llamada real y salir")
+    p_setup.set_defaults(func=cmd_setup)
+
     p_migrate = sub.add_parser("migrate", help="migrar situaciones del formato antiguo (aditivo)")
     p_migrate.add_argument("--dry-run", action="store_true", help="solo mostrar qué se haría")
     p_migrate.set_defaults(func=cmd_migrate)
@@ -1462,14 +1466,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_tui(args: argparse.Namespace) -> int:
-    """Open the workspace-first screens. Plain mode (no TTY, ``--plain``) uses ``input()``."""
+def _build_tui_context(args: argparse.Namespace):
+    """The context of the screens. Plain mode (no TTY, ``--plain``) uses ``input()``."""
     from rich.console import Console
 
     from .console import make_console
     from .input import Prompter, input_reader, make_tty_reader
     from .tui.context import Context
-    from .tui.hub import run_tui
 
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     plain = bool(getattr(args, "plain", False)) or not tty
@@ -1477,15 +1480,61 @@ def _run_tui(args: argparse.Namespace) -> int:
     reader = input_reader if plain else make_tty_reader()
     model = getattr(args, "global_model", None)
 
-    ctx = Context(
+    return Context(
         console=console,
         prompter=Prompter(console, reader, use_editor=not plain),
         runtime_factory=lambda: _open_runtime(model),
+        trial_runtime_factory=lambda chosen: _open_runtime(chosen),
         plain=plain,
         interactive=tty,
         demo=load_config().demo,
     )
-    return run_tui(ctx)
+
+
+def _run_tui(args: argparse.Namespace) -> int:
+    """Open the workspace-first screens: first the setup assistant (once), then the hub."""
+    from ..services.model_check import HealthMonitor
+    from ..storage.settings import SettingsStore
+    from .tui.hub import run_tui
+    from .tui.setup_screen import needs_first_run, setup_assistant
+
+    ctx = _build_tui_context(args)
+    store = SettingsStore(data_layout())
+    # Only a real interactive start (a TTY, not --plain, not demo) sets up and checks the model.
+    real = ctx.interactive and not ctx.plain and not ctx.demo
+    if real and store.load().start_check:
+        ctx.health = HealthMonitor()
+    if real and needs_first_run(store.load()):
+        setup_assistant(ctx, store)
+    monitor = ctx.health
+    # A test that just succeeded in the assistant already set the state: no second call.
+    if monitor is not None and monitor.state().state == "unknown":
+        monitor.start_background(ctx.runtime_factory)
+    try:
+        return run_tui(ctx)
+    finally:
+        if monitor is not None:
+            monitor.stop()
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """Run the model setup assistant, or with ``--check`` one real call that tests the model."""
+    from ..services.model_check import check_model
+    from ..storage.settings import SettingsStore
+    from .tui.setup_screen import setup_assistant
+
+    if getattr(args, "check", False):
+        model = getattr(args, "global_model", None)
+        demo = load_config().demo
+        health = check_model(lambda: _open_runtime(model), (lambda _name: "demo") if demo else None)
+        if health.state == "ok":
+            print(ui.success("La IA responde."))
+            return 0
+        print(ui.error(f"La IA no responde. Motivo: {health.reason}."))
+        print(f"Detalles técnicos: {health.details}")
+        return 1
+    setup_assistant(_build_tui_context(args), SettingsStore(data_layout()))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
