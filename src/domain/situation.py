@@ -21,6 +21,8 @@ class Situation(BaseModel):
     debate_defaults: DebateConfig = Field(default_factory=DebateConfig)
     migrated_from: str | None = None
     duplicated_from: str | None = None
+    # Slug of the built-in template this situation started from (None for every other one).
+    template: str | None = None
 
 
 __all__ = ["AgentOverride", "OverrideSet", "Situation"]

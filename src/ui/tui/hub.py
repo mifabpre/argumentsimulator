@@ -11,7 +11,7 @@ from ...services import situations as situation_service
 from ...services.workspace import workspace_status
 from ..input import Cancelled, EndOfInput
 from .context import Context, guarded
-from .situation_screen import duplicate_situation, new_situation
+from .situation_screen import duplicate_situation, start_new_situation
 from .tools import tools_menu
 from .workspace import workspace_screen
 
@@ -78,7 +78,7 @@ def run_tui(ctx: Context) -> int:
         elif lowered == "t":
             guarded(ctx, lambda: tools_menu(ctx))
         elif lowered == "n":
-            slug = guarded(ctx, lambda: new_situation(ctx))
+            slug = guarded(ctx, lambda: start_new_situation(ctx))
             if slug:
                 workspace_screen(ctx, slug)
         elif lowered == "d":

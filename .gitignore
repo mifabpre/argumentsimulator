@@ -16,3 +16,4 @@ runs/
 tmp/
 logs/
 interviews/
+!src/templates/situations/

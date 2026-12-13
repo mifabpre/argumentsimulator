@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "slug": "reunion",
+  "title_es": "Reunión",
+  "description_es": "Una reunión de trabajo donde una propuesta se discute entre quien convoca, quienes la apoyan, quienes dudan y un experto técnico.",
+  "brief_skeleton": "# Reunión: [[tema de la reunión]]\n\n## Contexto\n[[qué ha pasado y por qué se convoca esta reunión]]\n\n## Propuesta sobre la mesa\n[[la decisión o propuesta que se discute]]\n\n## Qué está en juego\n[[plazos, costes, personas afectadas]]\n\n## Decisión que se busca\n[[qué debe quedar decidido al terminar]]\n",
+  "roles": [
+    {
+      "key": "convoca",
+      "label_es": "Quien convoca",
+      "archetype_hint": "líder pragmático",
+      "description_hint": "Una persona que convoca la reunión, defiende la propuesta y necesita una decisión hoy."
+    },
+    {
+      "key": "a_favor",
+      "label_es": "Participante a favor",
+      "archetype_hint": "entusiasta colaborador",
+      "description_hint": "Una persona del equipo que apoya la propuesta y ve en ella una oportunidad."
+    },
+    {
+      "key": "esceptico",
+      "label_es": "Participante escéptico",
+      "archetype_hint": "crítico prudente",
+      "description_hint": "Una persona del equipo que duda de la propuesta y teme sus costes y riesgos."
+    },
+    {
+      "key": "experto",
+      "label_es": "Experto técnico",
+      "archetype_hint": "especialista meticuloso",
+      "description_hint": "Una persona con conocimiento técnico que juzga si la propuesta es viable en la práctica."
+    }
+  ],
+  "debate_defaults": {
+    "min_turns_per_agent": 3,
+    "max_rounds": 2,
+    "plenary": true,
+    "plenary_turns_per_agent": 1
+  }
+}

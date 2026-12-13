@@ -31,6 +31,7 @@ from ..services import interview as interview_service
 from ..services import overrides as override_service
 from ..services import relations as relation_service
 from ..services import situations as situation_service
+from ..services import templates as template_service
 from ..services.debates import prepare_rerun
 from ..services.workspace import workspace_status
 from ..storage.debates import DebateStore
@@ -184,9 +185,29 @@ def _resolve_agent_tokens(raw: str, cast_slugs: list[str]) -> list[str]:
     return agents
 
 
+def cmd_situation_templates(args: argparse.Namespace) -> int:
+    templates, warnings = template_service.list_templates()
+    for warning in warnings:
+        print(ui.warn(f"[template] {warning}"))
+    if not templates:
+        print("No hay plantillas de situación disponibles.")
+        return 0
+    for template in templates:
+        config = template.debate_config()
+        print(f"  {ui.cyan(template.slug)}  {template.title_es}: {template.description_es}")
+        print(f"      roles: {', '.join(role.label_es for role in template.roles)}")
+        print(
+            f"      debate: {config.min_turns_per_agent} turnos por agente, {config.max_rounds} rondas, "
+            f"plenario {'sí' if config.plenary else 'no'}"
+        )
+    print("Usa 'situation init --name <nombre> --template <slug>' para crear una situación desde una plantilla.")
+    return 0
+
+
 def cmd_situation_init(args: argparse.Namespace) -> int:
     ensure_dirs()
     title = args.name.strip()
+    template = template_service.get_template(args.template) if args.template else None
     name = slug_from_input(title)
     overwrite = False
     if situation_service.situation_exists(title):
@@ -198,10 +219,17 @@ def cmd_situation_init(args: argparse.Namespace) -> int:
         overwrite = True
 
     print(f"Inicializando la situación '{name}' en {data_layout().situation_dir(name)}")
-    brief = _read_block(
-        "Pega el brief de la situación (contexto compartido para todos los agentes). "
-        f"Termina con una línea que contenga solo '{EOF_MARKER}', o pulsa Ctrl+Z y luego Enter:"
-    )
+    if template is not None:
+        print(f"Plantilla '{template.slug}': {template.title_es}. Roles sugeridos (solo orientan la elección):")
+        for role in template.roles:
+            print(f"  - {role.label_es} (arquetipo sugerido: {role.archetype_hint})")
+        print("El brief de la plantilla marca los huecos como [[texto]]; rellénalos con 'situation edit'.")
+        brief = template.brief_skeleton
+    else:
+        brief = _read_block(
+            "Pega el brief de la situación (contexto compartido para todos los agentes). "
+            f"Termina con una línea que contenga solo '{EOF_MARKER}', o pulsa Ctrl+Z y luego Enter:"
+        )
     if not brief:
         print(ui.error("Brief vacío — no se escribió nada."))
         return 1
@@ -216,7 +244,10 @@ def cmd_situation_init(args: argparse.Namespace) -> int:
         return 1
 
     # Written as it goes: an interruption keeps everything already confirmed.
-    situation = situation_service.create(title, slugs, brief=brief, overwrite=overwrite)
+    if template is not None:
+        situation = template_service.create_from_template(template.slug, title, slugs, overwrite=overwrite)
+    else:
+        situation = situation_service.create(title, slugs, brief=brief, overwrite=overwrite)
     for slug in situation.agents:
         text = _read_block(
             f"Conocimiento privado para '{slug}' (solo este agente lo verá). "
@@ -1202,7 +1233,11 @@ def build_parser() -> argparse.ArgumentParser:
     situation_sub = p_situation.add_subparsers(dest="situation_command", required=True)
     p_init = situation_sub.add_parser("init", help="crear una situación de forma interactiva")
     p_init.add_argument("--name", required=True)
+    p_init.add_argument("--template", default=None, metavar="SLUG",
+                        help="empezar desde una plantilla incluida (ver 'situation templates')")
     p_init.set_defaults(func=cmd_situation_init)
+    p_templates = situation_sub.add_parser("templates", help="listar las plantillas de situación incluidas")
+    p_templates.set_defaults(func=cmd_situation_templates)
     p_list = situation_sub.add_parser("list", help="listar situaciones")
     p_list.set_defaults(func=cmd_situation_list)
     p_show = situation_sub.add_parser("show", help="mostrar los archivos de una situación")

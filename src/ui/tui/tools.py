@@ -15,7 +15,7 @@ from .cast_screen import duplicate_flow, edit_flow
 from .compare_screen import compare_flow
 from .context import Context, guarded
 from .replay_screen import replay_screen
-from .situation_screen import duplicate_situation
+from .situation_screen import duplicate_situation, list_templates
 
 
 def list_personas(ctx: Context) -> None:
@@ -104,6 +104,7 @@ def tools_menu(ctx: Context) -> None:
                     ("debates", "Ver todos los debates (incluidos los antiguos)"),
                     ("repetir", "Repetir un debate guardado"),
                     ("comparar", "Comparar dos debates"),
+                    ("plantillas", "Ver plantillas de situación"),
                     ("migrar", "Migrar situaciones antiguas"),
                     ("ajustes", "Ajustes (modelo, editor, carpeta de datos)"),
                 ],
@@ -116,6 +117,7 @@ def tools_menu(ctx: Context) -> None:
             "duplicarp": lambda: duplicate_flow(ctx, None),
             "situaciones": lambda: list_situations(ctx),
             "duplicars": lambda: duplicate_situation(ctx),
+            "plantillas": lambda: list_templates(ctx),
             "debates": lambda: list_debates(ctx),
             "repetir": lambda: replay_any(ctx),
             "comparar": lambda: compare_flow(ctx),

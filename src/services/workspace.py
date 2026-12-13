@@ -9,6 +9,7 @@ from ..domain.briefing import BriefingSet, Run
 from ..domain.persona import persona_hash
 from ..domain.relations import RelationSet, relations_hash
 from ..domain.situation import Situation
+from ..domain.template import GAP_MARKER
 from ..errors import InvalidInput, NotFound
 from ..storage.debates import DebateStore
 from ..storage.paths import DataLayout
@@ -91,6 +92,12 @@ def workspace_status(slug: str, layout: DataLayout | None = None) -> WorkspaceSt
     if not brief:
         problems.append("falta el brief")
         s1_action = Action("write_brief", "Escribir el brief de la situación", f"{cmd} situation edit --name {slug}")
+    # Only a situation that started from a template has gaps to fill (R-TPL-7).
+    if brief and situation.template and GAP_MARKER in brief:
+        problems.append("el brief aún tiene huecos de la plantilla ([[...]])")
+        s1_action = s1_action or Action(
+            "write_brief", "Rellenar los huecos [[...]] del brief", f"{cmd} situation edit --name {slug}"
+        )
     if len(agents) < 2:
         problems.append(f"hacen falta al menos 2 agentes (hay {len(agents)})")
         s1_action = s1_action or Action(

@@ -23,6 +23,10 @@ dev = ["pytest>=8", "ruff>=0.5"]
 # install is complete. Tests and runtime data folders are not packages.
 include = ["src", "src.*"]
 
+[tool.setuptools.package-data]
+# Built-in situation templates are JSON data files read with importlib.resources.
+src = ["templates/situations/*.json"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

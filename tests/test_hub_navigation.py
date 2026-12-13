@@ -66,7 +66,7 @@ def test_ctrl_c_inside_a_workspace_returns_to_the_start_screen(
 def test_creating_a_situation_from_the_start_screen_opens_its_workspace(
     data_root: Path, real_cast: Path
 ) -> None:
-    answers = ["n", "Mesa nueva", "alvaro, pepe", "El brief", ".fin", "n", "n", "b", "q"]
+    answers = ["n", "vacia", "Mesa nueva", "alvaro, pepe", "El brief", ".fin", "n", "n", "b", "q"]
     ctx, _ = make_ctx(answers)
     assert run_tui(ctx) == 0
     assert situation_service.get("mesa-nueva").agents == ["alvaro", "pepe"]

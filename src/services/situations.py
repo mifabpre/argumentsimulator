@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..domain._util import utc_now_iso
+from ..domain.debate import DebateConfig
 from ..domain.situation import Situation
 from ..errors import Conflict, InvalidInput
 from ..storage.paths import DataLayout, slug_from_input
@@ -44,11 +45,14 @@ def create(
     brief: str | None = None,
     overwrite: bool = False,
     layout: DataLayout | None = None,
+    debate_defaults: DebateConfig | None = None,
+    template: str | None = None,
 ) -> Situation:
     """Create a situation and write ``situation.json`` immediately (save as you go).
 
     An existing situation is a ``Conflict`` unless ``overwrite`` is set; overwriting keeps
-    its runs, ``current_run_id``, creation date and debate defaults.
+    its runs, ``current_run_id``, creation date and debate defaults (unless ``debate_defaults``
+    is given). ``template`` records the template slug; both are set by situation templates.
     """
     layout = resolve_layout(layout)
     store = SituationStore(layout)
@@ -66,6 +70,10 @@ def create(
         situation.agents = clean_agents
     else:
         situation = Situation(slug=slug, title=title.strip(), agents=clean_agents)
+    if debate_defaults is not None:
+        situation.debate_defaults = debate_defaults.model_copy(deep=True)
+    if template is not None:
+        situation.template = template
     store.save(situation)
     if brief is not None and brief.strip():
         store.write_brief(slug, brief)

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from rich.text import Text
+
+from ...domain.template import GAP_MARKER, SituationTemplate
 from ...errors import AppError
 from ...services import cast as cast_service
 from ...services import situations as situation_service
+from ...services import templates as template_service
 from ...services._common import resolve_layout
 from ...storage.paths import slug_from_input
 from ...storage.situations import SituationStore
@@ -43,14 +47,14 @@ def pick_personas(ctx: Context, exclude: list[str] | None = None) -> list[str]:
     return chosen
 
 
-def edit_brief(ctx: Context, slug: str) -> None:
+def edit_brief(ctx: Context, slug: str, confirm_replace: bool = True) -> None:
     store = SituationStore(resolve_layout())
     current = store.read_brief(slug)
     text = ctx.prompter.ask_multiline(f"Brief de la situación '{slug}' (contexto compartido por todos)", initial=current)
     if text is None:
         ctx.say("Texto vacío: no se cambió el brief.")
         return
-    if current and text != current and not ctx.prompter.confirm("Ya hay un brief. ¿Reemplazarlo?"):
+    if confirm_replace and current and text != current and not ctx.prompter.confirm("Ya hay un brief. ¿Reemplazarlo?"):
         ctx.say("No se cambió nada.")
         return
     situation_service.set_brief(slug, text)
@@ -162,6 +166,146 @@ def new_situation(ctx: Context) -> str | None:
     return slug
 
 
+def start_new_situation(ctx: Context) -> str | None:
+    """The ``n`` entry of the start screen: an empty situation or one from a template."""
+    try:
+        how = ctx.prompter.choose(
+            "¿Cómo empiezas?",
+            [("vacia", "Situación vacía"), ("plantilla", "Desde una plantilla (reunión, negociación, juicio)")],
+        )
+    except (Back, Cancelled):
+        return None
+    return new_situation_from_template(ctx) if how == "plantilla" else new_situation(ctx)
+
+
+def show_template(ctx: Context, template: SituationTemplate) -> None:
+    """Print a template: title, description, suggested roles and debate defaults."""
+    ctx.console.print(Text(f"{template.title_es} ({template.slug})", style="title"))
+    if template.description_es:
+        ctx.console.print(Text(template.description_es))
+    for role in template.roles:
+        ctx.console.print(Text(f"  - {role.label_es} (arquetipo sugerido: {role.archetype_hint})"))
+    config = template.debate_config()
+    ctx.console.print(
+        Text(
+            f"  Debate: {config.min_turns_per_agent} turnos por agente, {config.max_rounds} rondas, "
+            f"plenario {'sí' if config.plenary else 'no'}"
+        )
+    )
+
+
+def list_templates(ctx: Context) -> list[SituationTemplate]:
+    """Show every built-in template (Herramientas) and return them."""
+    templates, warnings = template_service.list_templates()
+    for warning in warnings:
+        ctx.prompter.warn(warning)
+    if not templates:
+        ctx.say("No hay plantillas de situación disponibles.")
+    for template in templates:
+        show_template(ctx, template)
+        ctx.say()
+    return templates
+
+
+def _pick_for_role(ctx: Context, role, cast_slugs: list[str], chosen: list[str]) -> str | None:
+    """One role: an existing persona, 'c' to create one from a description, Enter to skip.
+
+    An unknown slug or an already chosen persona is explained and asked again.
+    """
+    while True:
+        raw = ctx.prompter.ask_line(
+            f"Rol '{role.label_es}' (arquetipo sugerido: {role.archetype_hint}): elige un personaje "
+            "existente, 'c' para crearlo desde una descripción o Enter para saltarlo",
+            required=False,
+            completions=cast_slugs,
+        ).strip()
+        if not raw:
+            return None
+        if raw.lower() == "c":
+            from .cast_screen import propose_flow
+
+            if role.description_hint:
+                ctx.console.print(Text(f"Descripción sugerida: {role.description_hint}"))
+            new_slug = propose_flow(ctx, None, initial=role.description_hint)
+            if new_slug in chosen:
+                ctx.say(f"'{new_slug}' ya elegido: se salta este rol.")
+                return None
+            return new_slug
+        if raw.isdigit() and 1 <= int(raw) <= len(cast_slugs):
+            slug = cast_slugs[int(raw) - 1]
+        else:
+            slug = slug_from_input(raw)
+            if slug not in cast_slugs:
+                ctx.say(f"'{slug}' no existe en el elenco. Elige otro, 'c' para crearlo o Enter para saltarlo.")
+                continue
+        if slug in chosen:
+            ctx.say(f"'{slug}' ya elegido. Elige otro personaje o Enter para saltar el rol.")
+            continue
+        return slug
+
+
+def new_situation_from_template(ctx: Context) -> str | None:
+    """Create a situation from a built-in template. Roles only guide the picker (not stored)."""
+    prompter = ctx.prompter
+    templates, warnings = template_service.list_templates()
+    for warning in warnings:
+        prompter.warn(warning)
+    if not templates:
+        ctx.say("No hay plantillas de situación disponibles.")
+        return None
+    try:
+        key = prompter.choose("¿Qué plantilla?", [(t.slug, t.title_es) for t in templates])
+        template = next(t for t in templates if t.slug == key)
+        show_template(ctx, template)
+        title = prompter.ask_line("Nombre de la situación")
+        slug = slug_from_input(title)
+        overwrite = False
+        if situation_service.situation_exists(title):
+            if not prompter.confirm(f"La situación '{slug}' ya existe. ¿Sobrescribirla? (se conservan sus debates)"):
+                ctx.say("No se cambió nada.")
+                return None
+            overwrite = True
+        listings, _ = cast_service.list_personas()
+        if listings:
+            ctx.console.print(
+                persona_table(
+                    [(i.persona.slug, i.persona.name, i.persona.archetype, "" if i.reviewed else "sin revisar") for i in listings],
+                    title="Personajes que puedes reutilizar",
+                )
+            )
+        cast_slugs = [item.persona.slug for item in listings]
+        agents: list[str] = []
+        for role in template.roles:
+            picked = _pick_for_role(ctx, role, cast_slugs, agents)
+            if picked:
+                agents.append(picked)
+        if len(agents) < 2:
+            ctx.say("Hacen falta al menos 2 agentes para crear la situación.")
+            return None
+        template_service.create_from_template(template.slug, title, agents, overwrite=overwrite)
+        ctx.say(f"Situación '{slug}' creada desde la plantilla '{template.title_es}'. Lo siguiente se guarda sobre la marcha.")
+    except Back:
+        return None
+    except Cancelled:
+        ctx.say("Cancelado: no se creó nada.")
+        return None
+    except AppError as exc:
+        ctx.error(exc)
+        return None
+    try:
+        edit_brief(ctx, slug, confirm_replace=False)
+        if GAP_MARKER in SituationStore(resolve_layout()).read_brief(slug):
+            ctx.say("Aviso: el brief aún tiene huecos [[...]]; el paso Situación seguirá pendiente hasta rellenarlos.")
+        for agent in situation_service.get(slug).agents:
+            if prompter.confirm(f"¿Escribir ahora el conocimiento privado de '{agent}'?", default=True):
+                edit_private(ctx, slug, agent)
+    except Cancelled:
+        ctx.say("Interrumpido. Lo guardado hasta ahora se conserva; continúa desde el espacio de trabajo.")
+    except AppError as exc:
+        ctx.error(exc)
+    return slug
+
+
 def duplicate_situation(ctx: Context) -> str | None:
     """Copy a situation (brief, private texts, agents, overrides, relations) without runs or debates.
 
@@ -196,4 +340,8 @@ def duplicate_situation(ctx: Context) -> str | None:
     return slug
 
 
-__all__ = ["Back", "duplicate_situation", "edit_brief", "edit_private", "manage_agents", "new_situation", "pick_personas", "situation_screen"]
+__all__ = [
+    "Back", "duplicate_situation", "edit_brief", "edit_private", "list_templates", "manage_agents",
+    "new_situation", "new_situation_from_template", "pick_personas", "situation_screen",
+    "start_new_situation",
+]

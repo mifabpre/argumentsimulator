@@ -181,11 +181,12 @@ def generate_flow(ctx: Context, slug: str | None) -> None:
         ctx.say("Añadidos a la situación.")
 
 
-def propose_flow(ctx: Context, slug: str | None) -> None:
-    description = ctx.prompter.ask_multiline("Describe al personaje con tus palabras")
+def propose_flow(ctx: Context, slug: str | None, initial: str = "") -> str | None:
+    """Propose, review and save a persona. Returns its slug when saved, else None."""
+    description = ctx.prompter.ask_multiline("Describe al personaje con tus palabras", initial=initial)
     if description is None:
         ctx.say("Descripción vacía: se cancela.")
-        return
+        return None
     with ctx.runtime() as runtime:
         with ctx.progress(verb="está proponiendo el personaje") as progress:
             progress(1, 1, "personaje", "start")
@@ -194,6 +195,7 @@ def propose_flow(ctx: Context, slug: str | None) -> None:
     saved = review_persona(ctx, dict(check.raw), existing=False)
     if saved and slug and ctx.prompter.confirm("¿Añadirlo a la situación?", default=True):
         situation_service.add_agent(slug, check.persona.slug)
+    return check.persona.slug if saved else None
 
 
 def edit_flow(ctx: Context, slug: str | None, only_unreviewed: bool = False) -> None:
