@@ -41,15 +41,15 @@ def fold(ticks: int | None = None, config: DebateConfig | None = None) -> Debate
     return view
 
 
-def test_the_panel_has_one_row_per_pair_with_turns_state_and_last_move() -> None:
+def test_the_panel_has_one_plain_sentence_per_pair() -> None:
     view = fold(ticks=9)  # priming + a few turns: the first pair is running
     text = render(debate_panel(view))
-    assert "Ronda 1/1 · estado: en marcha" in text
-    rows = [line for line in text.splitlines() if "│" in line and ("Ana" in line or "Carla" in line)]
-    pairs = {row for row in rows if " y " in row and " de 3" in row}  # the table rows, not the log lines
-    assert len(pairs) == 2  # 4 agents -> 2 pairs in the round
-    assert "Último movimiento" in text and "Turnos" in text and "Estado" in text
-    assert "(sin cambio)" in text
+    assert "Vuelta 1 de 1 · en marcha" in text
+    sentences = [line for line in text.splitlines() if "han hablado" in line]
+    assert len(sentences) == 2  # 4 characters -> 2 pairs in the round
+    assert all(" y " in line and " veces de 3" in line for line in sentences)
+    for technical in ("running", "R1-P1", "Último movimiento", "Marcas", "→"):
+        assert technical not in text
 
 
 def test_finished_discussions_show_why_they_ended_and_the_outcome_state() -> None:
@@ -57,7 +57,7 @@ def test_finished_discussions_show_why_they_ended_and_the_outcome_state() -> Non
     text = render(debate_panel(view, log_lines=4))
     assert view.state == "terminado" and view.finished
     assert text.count("terminada: turnos mínimos cumplidos") == 2
-    assert "3/3 de 3" in text
+    assert "han hablado 3 y 3 veces de 3" in text
     assert "Registro" in text
 
 
@@ -69,15 +69,15 @@ def test_pause_states_and_prompt_text_follow_the_events() -> None:
         return Event(seq=seq, ts="t", type=kind, data=data)
 
     view.apply(event(1, "round_started", round=2, pairs=[["a", "b"]], waiting=None))
-    assert view.prompt_text() == "ronda 2 · en marcha> "
+    assert view.prompt_text() == "Vuelta 2 de 3 · en marcha · pulsa una letra de la barra (Enter = escribir una orden): "
     view.apply(event(2, "pause_requested"))
-    assert view.prompt_text() == "ronda 2 · pausa solicitada> "
-    assert "esperando a que terminen los turnos en curso" in view.header_text()
+    assert "pausa solicitada" in view.prompt_text()
+    assert "esperando a que terminen las intervenciones en curso" in view.header_text()
     view.apply(event(3, "paused", round=2))
-    assert view.prompt_text() == "ronda 2 · en pausa> "
+    assert "en pausa" in view.prompt_text()
     view.apply(event(4, "resumed"))
     view.apply(event(5, "vote_started"))
-    assert view.prompt_text() == "ronda 2 · votando> "
+    assert "votando" in view.prompt_text()
 
 
 def test_stance_movement_and_cap_are_shown() -> None:

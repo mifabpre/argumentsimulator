@@ -16,18 +16,30 @@ from ..engine import commands
 from ..engine.commands import Command
 from ..engine.replay import describe_event, event_names
 from ..engine.runner import EngineRunner
+from . import texts
 
-HELP = """Comandos del moderador:
-  resume               reanuda el debate automático
-  step                 ejecuta un solo turno y vuelve a la pausa
-  more <n> [k]         k turnos más (por defecto 2) para la pareja n de la ronda actual
-  fact <texto>         hecho público: lo recibe todo el mundo
-  ask <slug> <texto>   pregunta privada a un agente (no cuenta como turno)
-  status               estado de la ronda y posturas actuales
-  vote                 pasa a la votación (con pleno si está activado)
-  close                cierra el debate sin votar (resultado: cerrado)
-  q                    salir; se guarda como interrumpido
-  help                 esta ayuda"""
+# One table for the typed words, in both modes. The key is the English word the engine knows.
+COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
+    "pause": ("pausar", "pausa"),
+    "resume": ("seguir",),
+    "step": ("paso",),
+    "more": ("mas", "más"),
+    "fact": ("dato", "hecho"),
+    "ask": ("preguntar",),
+    "status": ("estado",),
+    "log": ("registro",),
+    "vote": ("votar",),
+    "close": ("cerrar",),
+    "q": ("salir",),
+    "help": ("ayuda",),
+}
+_CANONICAL: dict[str, str] = {
+    word: english for english, spanish in COMMAND_ALIASES.items() for word in (english, *spanish)
+}
+_CANONICAL.update({"?": "help", "r": "resume", "quit": "q", "exit": "q"})
+_LOCAL = ("status", "help", "log")
+
+HELP = texts.debate_help(keys=False)
 
 _QUIET_AFTER_S = 0.3
 
@@ -36,14 +48,56 @@ class UsageError(ValueError):
     """The command line the moderator typed is not valid (the message is Spanish)."""
 
 
+def canonical_word(word: str) -> str:
+    """The English command word for a typed word (Spanish or English); unknown words stay as typed."""
+    lowered = word.lower()
+    return _CANONICAL.get(lowered, lowered)
+
+
+def split_line(line: str) -> tuple[str, str]:
+    """``(canonical word, rest)`` of a typed line. A leading ``/`` (typing mode) is dropped."""
+    text = line.strip()
+    if text.startswith("/"):
+        text = text[1:].lstrip()
+    word, _, rest = text.partition(" ")
+    return canonical_word(word), rest.strip()
+
+
+def resolve_character(given: str, names: dict[str, str]) -> str | None:
+    """The slug for a typed slug or name (any case); ``None`` if nobody matches."""
+    if given in names:
+        return given
+    lowered = given.strip().lower()
+    for slug, name in names.items():
+        if lowered in (slug.lower(), name.lower()):
+            return slug
+    return None
+
+
+def split_character(rest: str, names: dict[str, str]) -> list[str | None]:
+    """Split ``"Ana María hola"`` into ``[slug, "hola"]`` using the longest run of words that names a character.
+
+    ``[]`` when ``rest`` is empty; ``[None, text]`` when no run matches (the first word is the unknown name).
+    """
+    words = rest.split()
+    for count in range(len(words), 0, -1):
+        slug = resolve_character(" ".join(words[:count]), names)
+        if slug is not None:
+            question = " ".join(words[count:])
+            return [slug, question] if question else [slug]
+    return [None, " ".join(words[1:])] if words else []
+
+
 def parse_command(line: str) -> Command | str | None:
-    """Turn a typed line into a command, ``"status"``/``"help"`` for local ones, or ``None`` if empty."""
-    parts = line.strip().split(maxsplit=1)
-    if not parts:
+    """Turn a typed line into a command, a local word, or ``None`` if empty.
+
+    The local words are ``"status"``, ``"help"`` and ``"log"``, plus ``"ask"`` and ``"more"`` when the
+    line has no argument (the screen then asks for it with a numbered list).
+    """
+    word, rest = split_line(line)
+    if not word:
         return None
-    word = parts[0].lower()
-    rest = parts[1].strip() if len(parts) > 1 else ""
-    if word in ("resume", "r"):
+    if word == "resume":
         return commands.Resume()
     if word == "step":
         return commands.Step()
@@ -51,31 +105,35 @@ def parse_command(line: str) -> Command | str | None:
         return commands.Pause()
     if word == "more":
         tokens = rest.split()
-        if not tokens or len(tokens) > 2:
-            raise UsageError("Uso: more <n-pareja> [turnos]")
+        if not tokens:
+            return "more"
+        if len(tokens) > 2:
+            raise UsageError(texts.DEBATE_USAGE_MORE)
         try:
             turns = int(tokens[1]) if len(tokens) == 2 else 2
         except ValueError:
-            raise UsageError(f"'{tokens[1]}' no es un número de turnos.") from None
+            raise UsageError(f"'{tokens[1]}' no es un número de intervenciones.") from None
         return commands.More(tokens[0], turns)
     if word == "fact":
         if not rest:
-            raise UsageError("Uso: fact <texto>")
+            raise UsageError(texts.DEBATE_USAGE_FACT)
         return commands.Fact(rest)
     if word == "ask":
+        if not rest:
+            return "ask"
         sub = rest.split(maxsplit=1)
         if len(sub) < 2:
-            raise UsageError("Uso: ask <slug> <texto>")
+            raise UsageError("Uso: preguntar <nombre> <texto>")
         return commands.Ask(sub[0], sub[1])
     if word == "vote":
         return commands.Vote()
     if word == "close":
         return commands.Close()
-    if word in ("q", "quit", "exit"):
+    if word == "q":
         return commands.Quit()
-    if word in ("status", "help"):
+    if word in _LOCAL:
         return word
-    raise UsageError(f"Comando desconocido '{word}'. Escribe 'help'.")
+    raise UsageError(texts.DEBATE_UNKNOWN_COMMAND.format(word=line.strip().lstrip("/").split(maxsplit=1)[0].lower()))
 
 
 class PlainRenderer:
@@ -85,6 +143,7 @@ class PlainRenderer:
         self.out = out
         self.names: dict[str, str] = {}
         self.pairs: dict[str, tuple[str, str]] = {}
+        self.lines: list[str] = []
 
     def show(self, event: Event) -> None:
         if event.type.value == "debate_started":
@@ -95,6 +154,7 @@ class PlainRenderer:
         kind = event.type.value
         if kind in ("red_line_flagged", "error", "protocol_warning", "session_failed"):
             line = ui.warn(line)
+        self.lines.append(line)
         self.out(line)
 
 
@@ -117,17 +177,96 @@ def _drain(runner: EngineRunner, renderer: PlainRenderer, until: str | tuple[str
 def _status_text(runner: EngineRunner, renderer: PlainRenderer) -> str:
     snap = runner.state_snapshot()
     names = renderer.names
-    lines = [f"Ronda {snap['round']}/{snap['max_rounds']} · estado: {snap['status']} · fase: {snap['phase']}"]
+    state = texts.DEBATE_STATE_ES.get(snap["status"], snap["status"])
+    phase = texts.DEBATE_PHASE_ES.get(snap["phase"], snap["phase"])
+    lines = [texts.status_header(snap["round"], snap["max_rounds"], state, phase)]
     for discussion in snap["discussions"]:
         a, b = discussion["agents"]
         done = discussion["turns_done"]
         lines.append(
-            f"  {discussion['discussion_id']}: {names.get(a, a)} ({done.get(a, 0)}) y {names.get(b, b)} "
-            f"({done.get(b, 0)}) — {discussion['status']}"
+            f"  {names.get(a, a)} ({done.get(a, 0)}) y {names.get(b, b)} "
+            f"({done.get(b, 0)}) — {texts.DISCUSSION_STATE_ES.get(discussion['status'], discussion['status'])}"
         )
     for slug, (stance, confidence) in snap["stances"].items():
         lines.append(f"  {names.get(slug, slug)}: {display_stance(stance)} {confidence}")
     return "\n".join(lines)
+
+
+def _pick(title: str, labels: list[str], input_fn: Callable[[str], str], out: Callable[[str], None]) -> int | None:
+    """A numbered list. Returns the zero-based index, or ``None`` when the moderator cancels (Enter, Ctrl+C, EOF)."""
+    out(title)
+    for number, label in enumerate(labels, start=1):
+        out(f"  {number}) {label}")
+    while True:
+        try:
+            answer = input_fn("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if not answer:
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(labels):
+            return int(answer) - 1
+        out(ui.warn(texts.DEBATE_USAGE_PICK))
+
+
+def _ask_text(prompt: str, input_fn: Callable[[str], str]) -> str:
+    try:
+        return input_fn(f"{prompt} ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def _current_pairs(runner: EngineRunner, names: dict[str, str]) -> tuple[list[str], list[str]]:
+    """``(pair numbers, labels)`` of the discussions of the current round."""
+    numbers: list[str] = []
+    labels: list[str] = []
+    for discussion in runner.state_snapshot()["discussions"]:
+        if discussion.get("kind", "discussion") != "discussion":
+            continue
+        a, b = discussion["agents"]
+        numbers.append(discussion["discussion_id"].rsplit("-P", 1)[-1])
+        labels.append(f"{names.get(a, a)} y {names.get(b, b)}")
+    return numbers, labels
+
+
+def _complete_in_plain(
+    word: str, rest: str, runner: EngineRunner, renderer: PlainRenderer, input_fn: Callable[[str], str],
+    out: Callable[[str], None],
+) -> Command | None | bool:
+    """Ask for the missing values of ``ask``/``more``/``fact``. ``False``: not one of those; ``None``: cancelled."""
+    names = renderer.names
+    if word == "fact" and not rest:
+        text = _ask_text(texts.DEBATE_ASK_FACT + ":", input_fn)
+        return commands.Fact(text) if text else None
+    if word == "more" and not rest:
+        numbers, labels = _current_pairs(runner, names)
+        if not labels:
+            out(ui.warn(texts.DEBATE_NO_PAIRS))
+            return None
+        index = _pick(texts.DEBATE_ASK_PAIR, labels, input_fn, out)
+        if index is None:
+            return None
+        answer = _ask_text(f"{texts.DEBATE_ASK_MORE_TURNS} [2]", input_fn)
+        turns = int(answer) if answer.isdigit() and int(answer) > 0 else 2
+        return commands.More(numbers[index], turns)
+    if word == "ask":
+        sub = split_character(rest, names) if names else rest.split(maxsplit=1)
+        slug: str | None
+        if not sub:
+            if not names:
+                out(ui.warn(texts.DEBATE_NO_CHARACTERS))
+                return None
+            index = _pick(texts.DEBATE_ASK_WHO, list(names.values()), input_fn, out)
+            if index is None:
+                return None
+            slug = list(names)[index]
+        else:
+            slug = sub[0]
+            if slug is None:
+                raise UsageError(texts.DEBATE_UNKNOWN_CHARACTER.format(given=rest.split()[0], known=", ".join(names.values())))
+        text = sub[1] if len(sub) > 1 else _ask_text(texts.DEBATE_ASK_WHAT, input_fn)
+        return commands.Ask(slug, text) if text else None
+    return False
 
 
 def command_loop(
@@ -155,7 +294,14 @@ def command_loop(
                 return "quit"
             continue
         try:
-            command = parse_command(line)
+            word, rest = split_line(line)
+            completed = _complete_in_plain(word, rest, runner, renderer, input_fn, out)
+            if completed is False:
+                command = parse_command(line)
+            elif completed is None:
+                continue
+            else:
+                command = completed
         except UsageError as exc:
             out(ui.warn(str(exc)))
             continue
@@ -166,6 +312,9 @@ def command_loop(
             continue
         if command == "status":
             out(_status_text(runner, renderer))
+            continue
+        if command == "log":
+            out("\n".join(renderer.lines) or texts.DEBATE_LOG_EMPTY)
             continue
         assert not isinstance(command, str)
         runner.send(command)

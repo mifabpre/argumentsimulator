@@ -8,8 +8,10 @@ commands are sent to the runner through ``runner.send``.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from rich import box
 from rich.markup import escape
@@ -25,7 +27,14 @@ from ...services import situations as situation_service
 from .. import texts
 from ..console import agent_styles, help_text
 from ..input import Cancelled
-from ..plain import UsageError, parse_command, run_plain
+from ..plain import (
+    COMMAND_ALIASES,
+    UsageError,
+    parse_command,
+    run_plain,
+    split_character,
+    split_line,
+)
 from ..render import (
     DebateView,
     agent_name_text,
@@ -36,22 +45,24 @@ from ..render import (
 from .context import Context, close_when_stopped
 from .names import agent_names
 
-COMMAND_NAMES = ("pause", "resume", "step", "more", "fact", "ask", "status", "help", "vote", "close", "log", "q")
+# The Spanish words first, then the English ones.
+COMMAND_NAMES = tuple(
+    [words[0] for words in COMMAND_ALIASES.values()] + list(COMMAND_ALIASES)
+)
+ASK_WORDS = ("ask", "preguntar")
+MORE_WORDS = ("more", "mas", "más")
+BAR_KEYS = ("p", "d", "g", "v", "s", "?")
 
-HELP = """Comandos del moderador (funcionan mientras el debate corre):
-  pause                pausa cuando terminen los turnos en curso
-  resume               reanuda el debate automático
-  step                 con el debate en pausa: ejecuta un solo turno
-  more <n> [k]         k turnos más (por defecto 2) para la pareja n de la ronda actual
-  fact [texto]         hecho público para todos (sin texto: abre el editor)
-  ask <slug> [texto]   pregunta privada a un agente (sin texto: abre el editor)
-  status               estado completo: parejas y posturas actuales
-  log                  todo el registro de eventos
-  vote                 pasa a la votación (con pleno si está activado)
-  close                cierra el debate sin votar (resultado: cerrado)
-  q                    salir; se guarda como interrumpido
-  help                 esta ayuda
-Ctrl+C: con el debate en marcha lo pausa; en pausa pregunta si quieres salir."""
+
+@dataclass(frozen=True)
+class KeyAction:
+    """What a key handler hands back to the main loop (a handler never reads input itself).
+
+    ``key`` is a bar letter (``"p"``, ``"d"``, ``"g"``, ``"v"``, ``"s"``), ``"?"`` for the help, or
+    ``"type"`` for Enter on an empty line (the typed command line).
+    """
+
+    key: str
 
 
 class DebateCompleter:
@@ -64,10 +75,10 @@ class DebateCompleter:
         parts = text.split(" ")
         if len(parts) <= 1:
             return list(COMMAND_NAMES)
-        head = parts[0].lower()
-        if head == "ask" and len(parts) == 2:
+        head = parts[0].lower().lstrip("/")
+        if head in ASK_WORDS and len(parts) == 2:
             return list(self.view.names)
-        if head == "more" and len(parts) == 2:
+        if head in MORE_WORDS and len(parts) == 2:
             return [str(row.number) for row in self.view.current_rows()]
         return []
 
@@ -96,6 +107,7 @@ class DebateScreen:
         self._app = None
         self._stop = threading.Event()
         self._leaving = False
+        self.typing = False  # True for one typed command (Enter on an empty line)
 
     # ------------------------------------------------------------------ events
 
@@ -147,16 +159,16 @@ class DebateScreen:
         self.runner.send(command)
 
     def handle(self, line: str) -> bool:
-        """Run one typed line. Returns False when the screen should close."""
+        """Run one typed line (Spanish or English word, with or without a leading ``/``).
+
+        Returns False when the screen should close.
+        """
         console = self.ctx.console
-        text = line.strip()
-        if not text:
+        word, rest = split_line(line)
+        if not word:
             return True
-        word, _, rest = text.partition(" ")
-        word = word.lower()
-        rest = rest.strip()
         if word == "help":
-            console.print(help_text(HELP))
+            console.print(help_text(texts.debate_help(keys=True)))
             return True
         if word == "status":
             self.show_status()
@@ -167,23 +179,25 @@ class DebateScreen:
         try:
             if word in ("fact", "ask"):
                 return self._fact_or_ask(word, rest)
-            command = parse_command(text)
+            if word == "more" and not rest:
+                return self._more_by_number()
+            command = parse_command(line)
         except UsageError as exc:
             self.ctx.prompter.warn(str(exc))
             return True
         except Cancelled:  # Ctrl+C / EOF / a failed editor while writing a fact or question
-            self.ctx.say("Cancelado: no se envió nada.")
+            self.ctx.say(texts.DEBATE_CANCELLED)
             return True
         if command is None or isinstance(command, str):
             return True
         if isinstance(command, commands.Close):
-            if not self._confirm("¿Cerrar el debate sin votar? (resultado: cerrado)"):
+            if not self._confirm(texts.DEBATE_CONFIRM_CLOSE):
                 return True
             self.send(command)
             self.send(commands.Resume())
             return True
         if isinstance(command, commands.Quit):
-            if not self._confirm("¿Salir del debate? Se guardará como interrumpido"):
+            if not self._confirm(texts.DEBATE_CONFIRM_QUIT):
                 return True
             self.send(command)
             return True
@@ -193,7 +207,7 @@ class DebateScreen:
             return True
         if isinstance(command, commands.Pause):
             self.send(command)
-            self.ctx.say("Pausa solicitada: esperando a que terminen los turnos en curso.")
+            self.ctx.say(texts.DEBATE_PAUSE_ASKED)
             return True
         self.send(command)
         return True
@@ -205,57 +219,125 @@ class DebateScreen:
         except Cancelled:
             return False
 
+    def _text_or_nothing(self, title: str) -> str | None:
+        """Ask a free text. ``None`` (with a message) when it is empty."""
+        text = self.ctx.prompter.ask_multiline(title)
+        if not text or not text.strip():
+            self.ctx.say(texts.DEBATE_EMPTY_TEXT)
+            return None
+        return text
+
+    def _pick_character(self) -> str | None:
+        """Numbered list of names (never a slug). ``None`` when there is nobody or the user goes back."""
+        names = self.view.names
+        if not names:
+            self.ctx.say(texts.DEBATE_NO_CHARACTERS)
+            return None
+        return self.ctx.prompter.choose(
+            texts.DEBATE_ASK_WHO, [(slug, name) for slug, name in names.items()], complete_keys=False
+        )
+
     def _fact_or_ask(self, word: str, rest: str) -> bool:
-        prompter = self.ctx.prompter
         if word == "fact":
-            text = rest or prompter.ask_multiline("Dato para todos (lo oirán todos los personajes)")
-            if not text:
-                self.ctx.say("Texto vacío: no se envió nada.")
+            text = rest or self._text_or_nothing(texts.DEBATE_ASK_FACT)
+            if text:
+                self.send(commands.Fact(text))
+            return True
+        parts = split_character(rest, self.view.names)
+        if parts:
+            agent = parts[0]
+            if agent is None:
+                known = ", ".join(self.view.names.values()) or "(todavía no hay personajes)"
+                raise UsageError(texts.DEBATE_UNKNOWN_CHARACTER.format(given=rest.split()[0], known=known))
+        else:
+            agent = self._pick_character()
+            if agent is None:
                 return True
-            self.send(commands.Fact(text))
-            return True
-        parts = rest.split(maxsplit=1)
-        if not parts:
-            raise UsageError("Uso: ask <slug> [texto]")
-        agent = parts[0]
-        if agent not in self.view.names:
-            known = ", ".join(self.view.names) or "(aún no hay agentes)"
-            raise UsageError(f"No conozco al agente '{agent}'. Agentes: {known}.")
-        text = parts[1] if len(parts) > 1 else prompter.ask_multiline(f"Pregunta privada para {agent}")
-        if not text:
-            self.ctx.say("Texto vacío: no se envió nada.")
-            return True
-        self.send(commands.Ask(agent, text))
+        text = parts[1] if len(parts) > 1 else self._text_or_nothing(texts.DEBATE_ASK_WHAT)
+        if text:
+            self.send(commands.Ask(agent, text))
         return True
+
+    def _more_by_number(self) -> bool:
+        rows = self.view.current_rows()
+        if not rows:
+            self.ctx.say(texts.DEBATE_NO_PAIRS)
+            return True
+        options = [
+            (str(row.number), f"{self.view._name(row.agents[0])} y {self.view._name(row.agents[1])}") for row in rows
+        ]
+        number = self.ctx.prompter.choose(texts.DEBATE_ASK_PAIR, options)
+        turns = self.ctx.prompter.ask_int(texts.DEBATE_ASK_MORE_TURNS, 1, 10, 2)
+        self.send(commands.More(number, turns))
+        return True
+
+    # ------------------------------------------------------------------ keys
+
+    def on_key(self, key: str) -> None:
+        """Run one bar key. Questions are asked here, outside the prompt, with the normal prompter."""
+        try:
+            self._run_key(key)
+        except Cancelled:
+            self.ctx.say(texts.DEBATE_CANCELLED)
+
+    def _run_key(self, key: str) -> None:
+        if key == "?":
+            self.ctx.console.print(help_text(texts.debate_help(keys=True)))
+        elif key == "p":
+            if self.view.state == "en pausa":
+                self.send(commands.Resume())
+            else:
+                self.send(commands.Pause())
+                self.ctx.say(texts.DEBATE_PAUSE_ASKED)
+        elif key == "d":
+            text = self._text_or_nothing(texts.DEBATE_ASK_FACT)
+            if text:
+                self.send(commands.Fact(text))
+        elif key == "g":
+            self._fact_or_ask("ask", "")
+        elif key == "v":
+            if self._confirm(texts.DEBATE_CONFIRM_VOTE):
+                self.send(commands.Vote())
+                self.send(commands.Resume())
+        elif key == "s":
+            choice = self.ctx.prompter.choose(texts.DEBATE_EXIT_TITLE, texts.DEBATE_EXIT_OPTIONS, allow_back=False)
+            if choice == "quit":
+                self.send(commands.Quit())
+            elif choice == "close":
+                self.send(commands.Close())
+                self.send(commands.Resume())
 
     # ------------------------------------------------------------------ views
 
     def show_status(self) -> None:
         snap = self.runner.state_snapshot()
         console = self.ctx.console
+        state = texts.DEBATE_STATE_ES.get(snap["status"], snap["status"])
+        phase = texts.DEBATE_PHASE_ES.get(snap["phase"], snap["phase"])
         console.print(
-            f"Ronda {snap['round']}/{snap['max_rounds']} · estado: {snap['status']} · fase: {snap['phase']}"
-            + (" · en pausa" if snap.get("paused") else ""),
+            texts.status_header(snap["round"], snap["max_rounds"], state, phase)
+            + (texts.STATUS_PAUSED_SUFFIX if snap.get("paused") and snap["status"] != "paused" else ""),
             markup=False,
         )
         table = Table(box=box.SIMPLE_HEAD)
-        table.add_column("Pareja")
-        table.add_column("Turnos")
-        table.add_column("Estado")
+        for column in texts.STATUS_PAIR_COLUMNS:
+            table.add_column(column)
         names = self.view.names
         for discussion in snap["discussions"]:
             a, b = discussion["agents"]
             done = discussion["turns_done"]
+            match = re.match(r"R(\d+)-", discussion["discussion_id"])
+            when = f" (vuelta {match.group(1)})" if match else ""
             table.add_row(
-                escape(f"{discussion['discussion_id']}: {names.get(a, a)} y {names.get(b, b)}"),
-                f"{done.get(a, 0)}/{done.get(b, 0)}",
-                discussion["status"],
+                escape(f"{names.get(a, a)} y {names.get(b, b)}{when}"),
+                f"{done.get(a, 0)} y {done.get(b, 0)}",
+                texts.DISCUSSION_STATE_ES.get(discussion["status"], discussion["status"]),
             )
         console.print(table)
         styles = agent_styles(names)
         stances = Table(box=box.SIMPLE_HEAD)
-        stances.add_column("Personaje")
-        stances.add_column("Postura actual")
+        for column in texts.STATUS_STANCE_COLUMNS:
+            stances.add_column(column)
         for slug, (stance, confidence) in snap["stances"].items():
             stances.add_row(agent_name_text(names.get(slug, slug), styles.get(slug)), f"{display_stance(stance)} {confidence}")
         console.print(stances)
@@ -263,6 +345,13 @@ class DebateScreen:
     def show_log(self) -> None:
         for line in self.view.styled_log():
             self.ctx.console.print(line, soft_wrap=True)
+        if self.view.saved_path:
+            self.ctx.say(texts.DEBATE_SAVED_AT.format(path=self.view.saved_path))
+
+    def toolbar_text(self, width: int) -> str:
+        """The live panel, then the key bar as the very last line."""
+        bar = texts.KEY_BAR_PAUSED if self.view.state == "en pausa" else texts.KEY_BAR
+        return render_to_ansi(debate_panel(self.view), max(40, width - 1)) + "\n" + bar
 
     def toolbar(self):
         from prompt_toolkit.application import get_app
@@ -272,7 +361,30 @@ class DebateScreen:
             width = get_app().output.get_size().columns
         except Exception:  # pragma: no cover - no real terminal
             width = 100
-        return ANSI(render_to_ansi(debate_panel(self.view), max(40, width - 1)))
+        return ANSI(self.toolbar_text(width))
+
+    def prompt_message(self) -> str:
+        return texts.DEBATE_TYPING_PROMPT if self.typing else self.view.prompt_text()
+
+    def key_bindings(self):
+        """One binding per bar letter (both cases), ``?`` and Enter. They act only on an empty line, in key mode."""
+        from prompt_toolkit.application import get_app
+        from prompt_toolkit.filters import Condition
+        from prompt_toolkit.key_binding import KeyBindings
+
+        bindings = KeyBindings()
+        key_mode = Condition(lambda: get_app().current_buffer.text == "" and not self.typing)
+
+        def bind(key: str, action: str) -> None:
+            @bindings.add(key, eager=True, filter=key_mode)
+            def _(event) -> None:
+                event.app.exit(result=KeyAction(action))
+
+        for letter in BAR_KEYS:
+            bind(letter, letter)
+            bind(letter.upper(), letter)
+        bind("enter", "type")
+        return bindings
 
     # ------------------------------------------------------------------ main loop
 
@@ -287,11 +399,11 @@ class DebateScreen:
     def _on_interrupt(self) -> None:
         """Ctrl+C: running -> pause; paused (or already pausing) -> offer to leave."""
         if self.view.state in ("en pausa", "pausa solicitada"):
-            if self._confirm("¿Salir del debate? Se guardará como interrumpido"):
+            if self._confirm(texts.DEBATE_CONFIRM_QUIT):
                 self.send(commands.Quit())
             return
         self.send(commands.Pause())
-        self.ctx.say("Pausa solicitada: esperando a que terminen los turnos en curso. Ctrl+C otra vez para salir.")
+        self.ctx.say(texts.DEBATE_PAUSED_BY_CTRL_C)
 
     def run(self) -> str:
         """Block until the debate ends. Returns the final record status.
@@ -312,15 +424,16 @@ class DebateScreen:
             stack.enter_context(patch_stdout(raw=True))
             drain = threading.Thread(target=self._drain_loop, name="debate-ui", daemon=True)
             drain.start()
-            self.ctx.say("Debate en marcha. Escribe 'help' para ver los comandos.")
+            self.ctx.say(texts.DEBATE_STARTED)
             try:
                 while True:
                     if not self.runner.alive and self.runner.events.empty():
                         break
                     try:
                         line = session.prompt(
-                            lambda: self.view.prompt_text(),
+                            self.prompt_message,
                             completer=DebateCompleter(self.view),
+                            key_bindings=self.key_bindings(),
                             bottom_toolbar=self.toolbar,
                             refresh_interval=0.25,
                             style=style,
@@ -335,6 +448,13 @@ class DebateScreen:
                         line = ""
                     except Cancelled:
                         line = ""
+                    if isinstance(line, KeyAction):
+                        if line.key == "type":
+                            self.typing = True
+                        else:
+                            self.on_key(line.key)
+                        continue
+                    self.typing = False
                     if line.strip() and not self.handle(line):
                         break
                     if not self.runner.alive:
@@ -389,6 +509,8 @@ class DebateScreen:
         if record.votes:
             console.print(vote_table(record.votes, names))
         console.print(texts.outcome_sentence(record.outcome, len(record.personas)), markup=False)
+        if self.view.saved_path:
+            self.ctx.say(texts.DEBATE_SAVED_AT.format(path=self.view.saved_path))
 
 
 def settings_form(ctx: Context, slug: str) -> dict[str, object]:

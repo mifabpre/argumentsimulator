@@ -29,7 +29,7 @@ from ..domain.stance import display_stance
 from ..engine.compare import DebateComparison, FieldDiff, TrajectoryStep, counts_text
 from ..engine.replay import END_REASON_ES, STATUS_ES, conversation_label, describe_event
 from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
-from . import scales
+from . import scales, texts
 from .console import MODERATOR_STYLE, THEME, agent_styles
 from .texts import (
     STEP_TITLES,
@@ -549,6 +549,8 @@ class PairRow:
     red_line: bool = False
     wants_end: set[str] = field(default_factory=set)
     speaking: str | None = None
+    moved: dict[str, tuple[tuple[str, int], tuple[str, int]]] = field(default_factory=dict)  # first before, last after
+    resisted: set[str] = field(default_factory=set)
 
 
 class DebateView:
@@ -567,6 +569,7 @@ class DebateView:
         self.outcome_label: str | None = None
         self.log: deque[str] = deque(maxlen=log_size)
         self.pairs: dict[str, tuple[str, str]] = {}
+        self.saved_path = ""
         self._lock = threading.Lock()
 
     # -- folding
@@ -613,6 +616,11 @@ class DebateView:
             if row is not None:
                 row.done[agent] = row.done.get(agent, 0) + 1
                 row.speaking = None
+                if before is not None and before[1] is not None and after[1] is not None:
+                    first = row.moved[agent][0] if agent in row.moved else before
+                    row.moved[agent] = (first, after)
+                if turn.get("capped"):
+                    row.resisted.add(agent)
                 move = f"{self._name(agent)}: "
                 if before is not None and before != after:
                     move += f"{display_stance(before[0])} {before[1]}→{display_stance(after[0])} {after[1]}"
@@ -663,6 +671,9 @@ class DebateView:
         elif kind in ("debate_completed", "debate_closed", "debate_interrupted"):
             self.state = "terminado"
             self.finished = True
+        if kind == "saved":  # a file path, not news: kept out of the panel, shown by `registro` and at the end
+            self.saved_path = str(data.get("path") or "")
+            return
         line = describe_event(event, self.names, self.pairs)
         if line is not None:
             self.log.extend(part for part in line.strip("\n").splitlines() if part.strip())
@@ -690,56 +701,46 @@ class DebateView:
 
     def prompt_text(self) -> str:
         with self._lock:
-            return f"ronda {self.round_no} · {self.state}> "
+            return texts.DEBATE_KEY_PROMPT.format(round=self.round_no, max=self.max_rounds or self.round_no, state=self.state)
 
     def header_text(self) -> str:
         with self._lock:
-            rounds = f"{self.round_no}/{self.max_rounds}" if self.max_rounds else str(self.round_no)
-            text = ("MODO DEMO · " if self.demo else "") + f"Ronda {rounds} · estado: {self.state}"
-            if self.waiting:
-                text += f" · esperando: {self._name(self.waiting)}"
-            if self.state == "pausa solicitada":
-                text += " · esperando a que terminen los turnos en curso"
-            return text
+            waiting = self._name(self.waiting) if self.waiting else None
+            return texts.panel_header(self.round_no, self.max_rounds, self.state, waiting, self.demo)
 
 
-def pair_table(view: DebateView) -> Table:
-    table = Table(box=box.SIMPLE_HEAD, expand=True)
-    table.add_column("#", justify="right", no_wrap=True)
-    table.add_column("Personajes")
-    table.add_column("Turnos", no_wrap=True)
-    table.add_column("Estado")
-    table.add_column("Último movimiento")
-    table.add_column("Marcas", no_wrap=True)
-    styles = agent_styles(view.names)
-    name_styles = view.name_styles()
-    for row in view.current_rows():
-        a, b = row.agents
-        names = Text()
-        names.append(view._name(a), style=styles.get(a, ""))
-        names.append(" y ")
-        names.append(view._name(b), style=styles.get(b, ""))
-        turns = f"{row.done.get(a, 0)}/{row.done.get(b, 0)} de {row.budget.get(a, 0)}"
-        state = Text(row.state)
-        if not row.ended and row.speaking:
-            state = Text("habla ")
-            state.append(view._name(row.speaking), style=styles.get(row.speaking, ""))
-        marks = []
-        if row.red_line:
-            marks.append("⚑ línea roja")
-        if row.wants_end and not row.ended:
-            marks.append("↯ quiere terminar")
-        table.add_row(
-            str(row.number), names, turns, state, styled_log_line(row.last_move, name_styles), " ".join(marks)
-        )
-    return table
+def pair_line(view: DebateView, row: PairRow, styles: Mapping[str, str] | None = None) -> Text:
+    """One plain sentence for a pair: who talks, how much, who changed their mind, and the marks."""
+    styles = styles if styles is not None else agent_styles(view.names)
+    a, b = row.agents
+    line = Text()
+    line.append(view._name(a), style=styles.get(a, ""))
+    line.append(" y ")
+    line.append(view._name(b), style=styles.get(b, ""))
+    line.append(" · " + texts.talked_phrase(row.done.get(a, 0), row.done.get(b, 0), row.budget.get(a, 0)))
+    if row.ended:
+        line.append(f" · {row.state}")
+    elif row.speaking:
+        line.append(" · habla ")
+        line.append(view._name(row.speaking), style=styles.get(row.speaking, ""))
+    for agent in row.agents:
+        if agent in row.moved and row.moved[agent][0] != row.moved[agent][1]:
+            before, after = row.moved[agent]
+            line.append(" · " + texts.changed_mind_phrase(view._name(agent), before, after))
+            if agent in row.resisted:
+                line.append(" " + texts.MARK_RESISTED)
+    if row.red_line:
+        line.append(" · " + texts.MARK_RED_LINE)
+    if row.wants_end and not row.ended:
+        line.append(" · " + texts.MARK_WANTS_END)
+    return line
 
 
 def debate_panel(view: DebateView, log_lines: int = 8) -> RenderableType:
     """Header, one row per pair discussion of the current round, and the last log lines."""
     parts: list[RenderableType] = [Text(view.header_text(), style="title")]
-    if view.rows:
-        parts.append(pair_table(view))
+    styles = agent_styles(view.names)
+    parts.extend(pair_line(view, row, styles) for row in view.current_rows())
     tail = view.styled_log(log_lines)
     if tail:
         parts.append(Text("Registro", style="hint"))

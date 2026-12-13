@@ -104,9 +104,9 @@ def test_help_status_and_log_are_local_and_usage_errors_are_spanish(blocked) -> 
     for line in ("help", "status", "log", "fact", "ask", "ask nadie hola", "more", "bailar"):
         screen.handle(line)
     text = screen_text(screen.ctx)
-    assert "Comandos del moderador" in text and "Ronda" in text and "Texto vacío" in text
-    assert "Uso: more <n-pareja> [turnos]" in text
-    assert "No conozco al agente 'nadie'" in text
+    assert "Teclas (con la línea vacía" in text and "de 1 · " in text and "Texto vacío" in text
+    assert "Todavía no hay conversaciones que alargar." in text  # `more` asks by number; no pair yet
+    assert "No conozco a 'nadie'. Personajes: Ana, Beto, Carla, Dani." in text  # names, never slugs
     assert "Comando desconocido 'bailar'" in text
     assert sent == []  # nothing reached the engine
 
@@ -184,13 +184,13 @@ def test_commands_typed_while_the_engine_runs_reach_it_and_the_screen_exits_on_q
             gate.set()
 
         threading.Thread(target=release_when_quit, daemon=True).start()
-        pipe.send_text("pause\rfact El agua es gris\rask ana hola\rstatus\rq\r")
+        pipe.send_text("/pause\r/fact El agua es gris\r/ask ana hola\r/status\r/q\r")
         status = run_in_thread(screen)
 
     assert sent[:3] == [commands.Pause(), commands.Fact("El agua es gris"), commands.Ask("ana", "hola")]
     assert sent[-1] == commands.Quit()
     assert status == "interrupted"
-    assert "Ronda" in screen_text(ctx)  # `status` printed the state table while the engine was running
+    assert "de 1 · en marcha" in screen_text(ctx)  # `status` printed the state table while the engine was running
 
 
 def test_ctrl_c_on_the_pipe_pauses_the_running_debate() -> None:

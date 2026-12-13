@@ -641,3 +641,145 @@ def settings_summary(min_turns: int, max_rounds: int, plenary: bool) -> list[str
     if plenary:
         lines.append("Antes, habrá una reunión general.")
     return lines
+
+
+# --------------------------------------------------------------------------- live debate key bar (Phase 15)
+
+KEY_BAR = "P Pausar · D Agregar un dato · G Preguntar a un personaje · V Votar ya · S Salir"
+KEY_BAR_PAUSED = KEY_BAR.replace("P Pausar", "P Seguir", 1)
+
+DEBATE_STARTED = "El debate empezó. Usa las letras de la barra de abajo."
+DEBATE_PAUSED_BY_CTRL_C = "Pausé. Tu trabajo está guardado. Pulsa P para seguir o S para salir."
+DEBATE_PAUSE_ASKED = "Pausa pedida: espero a que terminen las intervenciones en curso."
+DEBATE_CANCELLED = "Cancelado: no se envió nada."
+DEBATE_EMPTY_TEXT = "Texto vacío: no se envió nada."
+DEBATE_KEY_PROMPT = "Vuelta {round} de {max} · {state} · pulsa una letra de la barra (Enter = escribir una orden): "
+DEBATE_TYPING_PROMPT = "orden> "
+
+DEBATE_ASK_FACT = "Escribe el dato que oirán todos los personajes"
+DEBATE_ASK_WHO = "¿A quién le preguntas?"
+DEBATE_ASK_WHAT = "¿Qué le preguntas?"
+DEBATE_CONFIRM_VOTE = "¿Pasar a votar ya?"
+DEBATE_CONFIRM_CLOSE = "¿Cerrar el debate sin votar? (resultado: cerrado)"
+DEBATE_CONFIRM_QUIT = "¿Salir del debate? Se guardará como interrumpido"
+DEBATE_ASK_PAIR = "¿Qué conversación quieres alargar?"
+DEBATE_ASK_MORE_TURNS = "¿Cuántas intervenciones más?"
+DEBATE_SAVED_AT = "Debate guardado en: {path}"
+DEBATE_LOG_EMPTY = "Todavía no ha pasado nada."
+DEBATE_NO_PAIRS = "Todavía no hay conversaciones que alargar."
+DEBATE_NO_CHARACTERS = "Todavía no hay personajes en el debate."
+DEBATE_EXIT_TITLE = "¿Qué quieres hacer?"
+DEBATE_EXIT_OPTIONS: list[tuple[str, str]] = [
+    ("quit", "Salir (el debate se guarda como interrumpido)"),
+    ("close", "Cerrar el debate sin votar"),
+    ("stay", "Volver al debate"),
+]
+DEBATE_UNKNOWN_CHARACTER = "No conozco a '{given}'. Personajes: {known}."
+DEBATE_UNKNOWN_COMMAND = "Comando desconocido '{word}'. Escribe 'ayuda'."
+DEBATE_USAGE_MORE = "Uso: mas [número de conversación] [intervenciones]"
+DEBATE_USAGE_FACT = "Uso: dato <texto>"
+DEBATE_USAGE_PICK = "Escribe el número de la lista."
+
+DEBATE_STATE_ES = {
+    "running": "en marcha",
+    "paused": "en pausa",
+    "voting": "votando",
+    "completed": "terminado",
+    "closed": "cerrado sin votar",
+    "interrupted": "interrumpido",
+    "failed": "no pudo seguir",
+}
+DISCUSSION_STATE_ES = {"pending": "por empezar", "running": "hablando", "ended": "terminada"}
+DEBATE_PHASE_ES = {
+    "new": "preparando",
+    "rounds": "conversaciones de dos",
+    "plenary": "reunión general",
+    "voting": "votación",
+    "done": "terminado",
+}
+
+STATUS_HEADER = "Vuelta {round} de {max} · {state} · {phase}"
+
+
+def status_header(round_no: int, max_rounds: int, state: str, phase: str) -> str:
+    """The first line of ``estado``: the phase is left out when it only repeats the state."""
+    text = f"Vuelta {round_no} de {max_rounds} · {state}"
+    return text if phase == state else f"{text} · {phase}"
+
+
+STATUS_PAUSED_SUFFIX = " · en pausa"
+STATUS_PAIR_COLUMNS = ("Conversación", "Intervenciones", "Estado")
+STATUS_STANCE_COLUMNS = ("Personaje", "Postura actual")
+
+# (Spanish word, English word, what it does). The Spanish word comes first everywhere.
+DEBATE_COMMAND_HELP: list[tuple[str, str, str]] = [
+    ("pausar", "pause", "pausa cuando terminen las intervenciones en curso"),
+    ("seguir", "resume", "sigue el debate automático"),
+    ("paso", "step", "con el debate en pausa: una sola intervención"),
+    ("mas <n> [k]", "more", "k intervenciones más (por defecto 2) en una conversación; sin número te pregunto cuál"),
+    ("dato [texto]", "fact", "un dato que oyen todos los personajes (sin texto: se abre el editor)"),
+    ("preguntar [nombre] [texto]", "ask", "pregunta en privado a un personaje (sin nombre te muestro la lista)"),
+    ("estado", "status", "el detalle de las conversaciones y las posturas"),
+    ("registro", "log", "todo lo que ha pasado"),
+    ("votar", "vote", "pasa a la votación (con reunión general si está activada)"),
+    ("cerrar", "close", "cierra el debate sin votar"),
+    ("salir", "q", "sale; el debate se guarda como interrumpido"),
+    ("ayuda", "help", "esta ayuda"),
+]
+
+
+def debate_help(keys: bool) -> str:
+    """The help of the live debate: the keys (only with the key bar) and the typed words."""
+    lines: list[str] = []
+    if keys:
+        lines += [
+            "Teclas (con la línea vacía, sin pulsar Enter):",
+            "  P  pausa el debate; en pausa, lo sigue",
+            "  D  agrega un dato que oyen todos los personajes",
+            "  G  pregunta en privado a un personaje",
+            "  V  pasa a votar ya",
+            "  S  sale, o cierra el debate sin votar",
+            "  ?  esta ayuda",
+            "Para escribir una orden pulsa Enter (o escribe / primero). Las órdenes son:",
+        ]
+    else:
+        lines.append("Comandos del moderador:")
+    for word, english, description in DEBATE_COMMAND_HELP:
+        lines.append(f"  {word:<27}{'(también: ' + english + ')':<19}{description}")
+    if keys:
+        lines.append("Ctrl+C: con el debate en marcha lo pausa; en pausa pregunta si quieres salir.")
+    return "\n".join(lines)
+
+
+def panel_header(round_no: int, max_rounds: int, state: str, waiting: str | None = None, demo: bool = False) -> str:
+    rounds = f"{round_no} de {max_rounds}" if max_rounds else str(round_no)
+    text = ("MODO DEMO · " if demo else "") + f"Vuelta {rounds} · {state}"
+    if waiting:
+        text += f" · espera: {waiting}"
+    if state == "pausa solicitada":
+        text += " · esperando a que terminen las intervenciones en curso"
+    return text
+
+
+def talked_phrase(done_a: int, done_b: int, budget: int) -> str:
+    return f"han hablado {done_a} y {done_b} veces de {budget}"
+
+
+def changed_mind_phrase(name: str, before: tuple[str, int], after: tuple[str, int]) -> str:
+    """``Ana cambió de idea: antes a favor (70), ahora en contra (55)`` (or a confidence-only move)."""
+    from ..domain.stance import display_stance
+
+    if before[0] != after[0]:
+        return (
+            f"{name} cambió de idea: antes {display_stance(before[0])} ({before[1]}), "
+            f"ahora {display_stance(after[0])} ({after[1]})"
+        )
+    if before[1] is None or after[1] is None or before[1] == after[1]:
+        return f"{name} sigue con su postura ({display_stance(after[0])})"
+    word = "más" if after[1] > before[1] else "menos"
+    return f"{name} está {word} seguro de su postura ({display_stance(after[0])}): antes {before[1]}, ahora {after[1]}"
+
+
+MARK_RED_LINE = "⚑ dijo algo que no acepta"
+MARK_WANTS_END = "quiere terminar la conversación"
+MARK_RESISTED = "(se resistió a cambiar más)"

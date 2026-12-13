@@ -137,8 +137,7 @@ def test_the_old_hub_and_ui_modules_are_gone_and_main_is_a_shim() -> None:
 
 # --- the plain words of the screens (Phase 12) ---------------------------------------------------------------
 
-# The live debate command line has its own phase (a Spanish key bar); every other screen file is checked.
-_TUI_FILES = [p for p in sorted((SRC / "ui" / "tui").glob("*.py")) if p.name != "debate_screen.py"]
+_TUI_FILES = sorted((SRC / "ui" / "tui").glob("*.py"))
 
 
 def _sentences(path: Path) -> list[str]:

@@ -204,6 +204,7 @@ class Prompter:
         default: str | None = None,
         aliases: Mapping[str, str] | None = None,
         help_text: str | None = None,
+        complete_keys: bool = True,
     ) -> str:
         """Pick one of ``options`` (``(key, label)``) by number. ``b`` goes back.
 
@@ -224,7 +225,7 @@ class Prompter:
             self.console.print(ui_console.menu_text("b) Volver", indent="  "))
         keys = [key for key, _ in options]
         while True:
-            answer = self.read("> ", keys).strip()
+            answer = self.read("> ", keys if complete_keys else None).strip()
             lowered = answer.lower()
             if help_text is not None and lowered in HELP_WORDS:
                 self.say(help_text)
