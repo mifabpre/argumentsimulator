@@ -85,7 +85,7 @@ Examples:
 | Variable | Meaning |
 | --- | --- |
 | `ARGSIM_HOME` | data folder (default: the repository root) |
-| `OPENCODE_MODEL` | model id (default `opencode/deepseek-v4-flash`) |
+| `OPENCODE_MODEL` | model id (default `opencode-go/deepseek-v4.1-flash`) |
 | `ARGSIM_EDITOR` | editor command, or `none` for the `.fin` block |
 | `ARGSIM_LLM_TIMEOUT` | seconds per model call (default 300) |
 | `ARGSIM_LOG_LEVEL` | log level (default `INFO`) |

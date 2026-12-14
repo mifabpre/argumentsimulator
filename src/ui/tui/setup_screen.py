@@ -66,7 +66,7 @@ def _ask_model(ctx: Context, current: str) -> str:
         text = ctx.prompter.ask_line("Modelo (proveedor/modelo)").strip()
         if _valid_model_id(text):
             return text
-        ctx.prompter.warn("El formato es proveedor/modelo, por ejemplo opencode/deepseek-v4-flash.")
+        ctx.prompter.warn("El formato es proveedor/modelo, por ejemplo opencode-go/deepseek-v4.1-flash.")
 
 
 def _sign_in(ctx: Context, program: str) -> None:

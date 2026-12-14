@@ -18,7 +18,7 @@ from .storage.settings import (  # noqa: F401 (re-exported for the callers of ``
     settings_path,
 )
 
-DEFAULT_MODEL = "opencode/deepseek-v4-flash"
+DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash"
 DEFAULT_LLM_TIMEOUT_S = 300.0
 DEFAULT_SERVER_TIMEOUT_S = 60.0
 DEFAULT_LOG_LEVEL = "INFO"

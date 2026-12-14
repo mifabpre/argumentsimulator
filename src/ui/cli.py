@@ -1241,7 +1241,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="MODO DEMO sin conexión: simula TODAS las llamadas al modelo (elenco, briefings, debate, "
                              "votos). Los datos guardados llevan model=demo")
     parser.add_argument("--model", default=None, dest="global_model", metavar="MODELO",
-                        help="id del modelo (por defecto: OPENCODE_MODEL o opencode/deepseek-v4-flash)")
+                        help="id del modelo (por defecto: OPENCODE_MODEL o opencode-go/deepseek-v4.1-flash)")
     sub = parser.add_subparsers(dest="command", required=False)
 
     p_situation = sub.add_parser("situation", help="crear e inspeccionar situaciones")
@@ -1299,7 +1299,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--count", type=_count_arg, default=4,
                        help=f"número de personajes (1-{MAX_AGENTS}, por defecto 4)")
     p_gen.add_argument("--model", default=None,
-                       help="id del modelo (por defecto: OPENCODE_MODEL o opencode/deepseek-v4-flash)")
+                       help="id del modelo (por defecto: OPENCODE_MODEL o opencode-go/deepseek-v4.1-flash)")
     p_gen.set_defaults(func=cmd_cast_generate)
     p_propose = cast_sub.add_parser(
         "propose", help="describir un personaje; el LLM propone todos los campos y tú los revisas"
@@ -1428,7 +1428,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--plenary", action="store_true", help="pleno antes de la votación")
         p.add_argument("--parallel", type=int, default=None, help="parejas en paralelo (experimental, sin implementar)")
         p.add_argument("--model", default=None,
-                       help="id del modelo (por defecto: OPENCODE_MODEL o opencode/deepseek-v4-flash)")
+                       help="id del modelo (por defecto: OPENCODE_MODEL o opencode-go/deepseek-v4.1-flash)")
         p.add_argument("--fake", action="store_true", default=argparse.SUPPRESS,
                        help="MODO DEMO sin conexión (igual que el --fake global)")
         p.add_argument("--yes", action="store_true", help="no pedir confirmación (briefings sin revisar)")
