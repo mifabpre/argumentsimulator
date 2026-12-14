@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from src.config import AppConfig
-from src.llm.opencode_adapter import OpencodeError, OpencodeRuntime
+from src.llm.opencode_adapter import OpencodeError, OpencodeRuntime, _HttpError
 from src.logging_setup import LOGGER_NAME, configure_logging, reset_logging
 
 
@@ -51,66 +51,35 @@ def test_log_level_is_applied(tmp_path: Path) -> None:
     assert logging.getLogger(LOGGER_NAME).level == logging.INFO
 
 
-class _RawSession:
-    def __init__(self, reply: Any = None, error: Exception | None = None):
-        self.reply, self.error = reply, error
-
-    def prompt(self, text: str, **kwargs: Any) -> Any:
-        if self.error:
-            raise self.error
-        return self.reply
-
-
-def _runtime() -> OpencodeRuntime:
+def _runtime(turn: Any) -> OpencodeRuntime:
+    """A runtime whose turn is scripted: ``turn`` returns ``(idle, reply)`` or raises."""
     runtime = OpencodeRuntime("opencode/test-model", AppConfig(llm_timeout_s=5.0))
-    runtime._ai = object()  # pretend the server is started: send() will not start one
+    runtime._run_turn = turn  # type: ignore[method-assign]
+    runtime.abort = lambda session_id: None  # type: ignore[method-assign]
     return runtime
 
 
+_OK = {"type": "idle", "outcome": "succeeded"}
+
+
 def test_adapter_logs_each_call_with_its_duration_at_debug(caplog: pytest.LogCaptureFixture) -> None:
-    runtime = _runtime()
-    reply = {"content": [{"type": "text", "text": "respuesta"}]}
+    runtime = _runtime(lambda sid, text: (_OK, "respuesta"))
     with caplog.at_level(logging.DEBUG, logger="src.llm.opencode_adapter"):
-        assert runtime.send(_RawSession(reply), "hola", label="alvaro") == "respuesta"
+        assert runtime.send("ses_1", "hola", label="alvaro") == "respuesta"
     records = [r for r in caplog.records if r.levelno == logging.DEBUG]
     assert records and "duration=" in records[0].getMessage() and "alvaro" in records[0].getMessage()
 
 
 def test_adapter_logs_failures_at_warning(caplog: pytest.LogCaptureFixture) -> None:
-    runtime = _runtime()
+    def slow(sid: str, text: str) -> Any:
+        raise _HttpError("lento")
+
     with caplog.at_level(logging.DEBUG, logger="src.llm.opencode_adapter"):
         with pytest.raises(OpencodeError):
-            runtime.send(_RawSession(error=TimeoutError("lento")), "hola", label="pepe")
+            _runtime(slow).send("ses_1", "hola", label="pepe")
         with pytest.raises(OpencodeError):
-            runtime.send(_RawSession(reply={"content": []}), "hola", label="pepe")
+            _runtime(lambda sid, text: (_OK, "")).send("ses_1", "hola", label="pepe")
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 2
     assert "lento" in warnings[0].getMessage()
     assert "empty reply" in warnings[1].getMessage()
-
-
-def test_adapter_uses_the_configured_timeout() -> None:
-    seen: dict[str, Any] = {}
-
-    class Raw:
-        def prompt(self, text: str, **kwargs: Any) -> Any:
-            seen.update(kwargs)
-            return {"content": [{"type": "text", "text": "ok"}]}
-
-    _runtime().send(Raw(), "x")
-    assert seen["poll_timeout"] == 5.0
-
-
-def test_sdk_retries_are_disabled_when_the_attribute_exists() -> None:
-    class Client:
-        _max_retries = 2
-
-    class Ai:
-        client = Client()
-
-    runtime = _runtime()
-    runtime._ai = Ai()
-    runtime._disable_sdk_retries()
-    assert Ai.client._max_retries == 0
-    runtime._ai = object()
-    runtime._disable_sdk_retries()  # no attribute: must not raise

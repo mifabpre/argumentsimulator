@@ -5,11 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "argumentsimulator"
 version = "0.1.0"
-description = "CLI that runs a multi-agent LLM debate over the opencode SDK"
+description = "CLI that runs a multi-agent LLM debate over the opencode server"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "opencode-py>=0.8.0,<0.9",
     "pydantic>=2.0,<3",
     "rich>=13.7,<15",
     "prompt_toolkit>=3.0.43,<4",

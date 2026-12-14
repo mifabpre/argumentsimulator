@@ -1,7 +1,7 @@
 # argumentsimulator
 
 Spanish-language terminal app that runs a multi-agent LLM debate through the opencode
-SDK. You are the moderator.
+server (opencode 2.x, started and driven over HTTP). You are the moderator.
 
 ## Install
 

@@ -30,8 +30,10 @@ def test_only_the_adapter_imports_the_opencode_sdk() -> None:
     assert offenders == []
 
 
-def test_the_adapter_module_does_import_the_sdk() -> None:
-    assert _imports_opencode(SRC / "llm" / "opencode_adapter.py")
+def test_the_adapter_talks_http_and_does_not_need_the_sdk() -> None:
+    adapter = SRC / "llm" / "opencode_adapter.py"
+    assert not _imports_opencode(adapter)
+    assert "http.client" in adapter.read_text(encoding="utf-8")
 
 
 def test_the_fake_runtime_never_imports_the_sdk() -> None:

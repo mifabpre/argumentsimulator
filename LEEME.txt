@@ -86,8 +86,8 @@ Si algo falla
   - "Falta una herramienta del programa (uv)": instala uv (arriba).
   - "El programa no pudo arrancar": revisa que haya internet en el primer
     arranque y vuelve a intentarlo.
-  - "Falta un componente del programa (opencode-py)": vuelve a hacer la
-    instalación (primer arranque, con internet).
+  - "Falta un componente del programa (opencode)": instala opencode
+    (arriba) y vuelve a abrir el programa.
   - Si el programa se cierra por un error, el detalle técnico queda guardado
     en la carpeta "logs" del programa. Tus datos guardados se conservan.
 

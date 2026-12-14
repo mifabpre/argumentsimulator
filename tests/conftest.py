@@ -92,7 +92,7 @@ def _clean_global_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail any non-loopback socket connect and any real opencode client."""
+    """Fail any non-loopback socket connect and any real opencode server launch."""
     real_connect = socket.socket.connect
 
     def guarded_connect(self: socket.socket, address: Any) -> Any:
@@ -108,18 +108,12 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
 
-    class _NoNetworkOpencode:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise AssertionError("network in tests")
+    def no_real_server(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a real opencode server must not start in tests")
 
-    try:
-        import opencode
-    except ImportError:
-        return
-    monkeypatch.setattr(opencode, "Opencode", _NoNetworkOpencode)
     import src.llm.opencode_adapter
 
-    monkeypatch.setattr(src.llm.opencode_adapter, "Opencode", _NoNetworkOpencode)
+    monkeypatch.setattr(src.llm.opencode_adapter, "_spawn", no_real_server)
 
 
 @pytest.fixture

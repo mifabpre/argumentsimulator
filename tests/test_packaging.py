@@ -45,18 +45,17 @@ def test_every_source_folder_with_modules_is_a_package() -> None:
 # --- install and launch (Phase 10) ---------------------------------------------------------
 
 
-def test_the_simulador_script_and_the_opencode_range_are_declared() -> None:
+def test_the_simulador_script_is_declared_and_no_opencode_sdk_is_required() -> None:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert data["project"]["scripts"] == {"simulador": "src.launch:main"}
-    assert "opencode-py>=0.8.0,<0.9" in data["project"]["dependencies"]
+    assert not any("opencode" in dep for dep in data["project"]["dependencies"])  # the adapter speaks HTTP
     lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     assert [line for line in lines if line.strip() and not line.startswith("#")] == ["-e ."]
 
 
-def test_the_lock_file_pins_opencode_and_python_313_is_selected() -> None:
+def test_the_lock_file_has_no_opencode_sdk_and_python_313_is_selected() -> None:
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    versions = {package["name"]: package["version"] for package in lock["package"]}
-    assert versions["opencode-py"].startswith("0.8")
+    assert "opencode-py" not in {package["name"] for package in lock["package"]}
     assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.13"
 
 
@@ -85,19 +84,18 @@ def test_no_string_literal_in_src_names_the_developer_venv_or_a_pip_command() ->
     assert offenders == []
 
 
-def test_the_sdk_import_message_is_plain_and_names_the_guide(monkeypatch) -> None:
+def test_the_missing_program_message_is_plain_and_names_the_guide(monkeypatch) -> None:
     from src.config import AppConfig
     from src.llm import opencode_adapter
 
-    monkeypatch.setattr(opencode_adapter, "Opencode", None)
-    runtime = opencode_adapter.OpencodeRuntime(AppConfig()) if hasattr(opencode_adapter, "OpencodeRuntime") else None
-    assert runtime is not None
+    monkeypatch.setattr(opencode_adapter, "find_opencode", lambda *a, **k: None)
+    runtime = opencode_adapter.OpencodeRuntime(config=AppConfig())
     try:
         runtime.start()
     except opencode_adapter.OpencodeError as exc:
         message = str(exc)
     else:  # pragma: no cover
-        raise AssertionError("start() must fail without the SDK")
+        raise AssertionError("start() must fail without the program")
     assert "LEEME.txt" in message
     for forbidden in (".venv", "Scripts", "pip", "python.exe"):
         assert forbidden not in message
