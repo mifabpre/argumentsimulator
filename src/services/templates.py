@@ -24,6 +24,7 @@ def create_from_template(
     agents: list[str],
     overwrite: bool = False,
     layout: DataLayout | None = None,
+    allow_empty: bool = False,
 ) -> Situation:
     """Create a normal situation through ``situations.create``; the role assignment is not stored."""
     template = TemplateStore().get(template_slug)
@@ -35,6 +36,7 @@ def create_from_template(
         layout=layout,
         debate_defaults=template.debate_config(),
         template=template.slug,
+        allow_empty=allow_empty,
     )
 
 

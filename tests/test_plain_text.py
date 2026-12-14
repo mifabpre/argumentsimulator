@@ -899,7 +899,8 @@ def test_reviewing_generated_characters_can_be_skipped_for_the_rest(data_root: P
     runtime = FakeRuntime({"one_shot": [json.dumps([{**persona, "slug": "cuatro", "name": "Cuatro"}])]})
     ctx, reader = make_ctx(["1", "n", "", "g", "s"], runtime=runtime)
     generate_flow(ctx, "s")
-    assert any("¿Guardar a Cuatro como lo ves ahora?" in p for p in reader.prompts)
+    # A character created a moment ago is saved from the review without a question.
+    assert not any("¿Guardar a Cuatro" in p for p in reader.prompts)
     assert not any("Reemplaza lo que tenías guardado" in p for p in reader.prompts)
 
 

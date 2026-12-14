@@ -250,8 +250,16 @@ def duplicate_draft(
     return draft
 
 
+def save_new_unreviewed(draft: dict[str, Any], layout: DataLayout | None = None) -> Persona:
+    """Save a NEW persona draft at once as NOT reviewed (like ``generate``). Never overwrites.
+
+    The user can still review it later; the review is then an edit of an existing persona.
+    """
+    return save_duplicate_unreviewed(draft, layout)
+
+
 def save_duplicate_unreviewed(draft: dict[str, Any], layout: DataLayout | None = None) -> Persona:
-    """Save a duplicate draft as NOT reviewed (CLI only, like ``generate``). Never overwrites."""
+    """Save a duplicate draft as NOT reviewed. Never overwrites."""
     layout = resolve_layout(layout)
     try:
         persona = check_persona(draft).persona

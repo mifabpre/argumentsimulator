@@ -205,7 +205,7 @@ def interview_screen(ctx: Context, draft: dict[str, Any], situation_slug: str | 
                     continue
                 ctx.say("Guardé esta conversación de prueba.")
     except (Cancelled, KeyboardInterrupt):
-        ctx.say("Terminaron las preguntas de prueba. El personaje no se guardó.")
+        ctx.say("Terminaron las preguntas de prueba. Si cambiaste algo del personaje, no se guardó.")
         return draft
 
 

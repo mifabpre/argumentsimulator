@@ -47,18 +47,21 @@ def create(
     layout: DataLayout | None = None,
     debate_defaults: DebateConfig | None = None,
     template: str | None = None,
+    allow_empty: bool = False,
 ) -> Situation:
     """Create a situation and write ``situation.json`` immediately (save as you go).
 
     An existing situation is a ``Conflict`` unless ``overwrite`` is set; overwriting keeps
     its runs, ``current_run_id``, creation date and debate defaults (unless ``debate_defaults``
     is given). ``template`` records the template slug; both are set by situation templates.
+    ``allow_empty`` lets the TUI save a topic on its name, before any character is chosen
+    (a debate still needs at least 2 characters).
     """
     layout = resolve_layout(layout)
     store = SituationStore(layout)
     slug = slug_from_input(title)
     clean_agents = _clean_agents(agents)
-    if not clean_agents:
+    if not clean_agents and not allow_empty:
         raise InvalidInput("Indica al menos un agente para la situación.")
 
     if situation_exists(title, layout) and not overwrite:

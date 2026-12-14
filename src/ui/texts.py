@@ -202,6 +202,28 @@ REVIEW_LABELS: dict[str, str] = {
     "emotionality": "Cómo razona",
     "argument_style": "Cómo convence",
 }
+REVIEW_AFTER_SAVE = "Ya está guardado. Mira sus datos y cambia lo que quieras; si lo dejas así, queda por mirar."
+REVIEW_LEFT_FRESH = "Saliste de la revisión. {name} sigue guardado, pero falta que lo mires."
+TOPIC_KEPT = (
+    "Tu tema '{title}' quedó guardado. Le faltan personajes: vuelve a él desde el inicio para añadirlos."
+)
+TOPIC_SAVED_ON_NAME = "Tema '{title}' guardado. Ahora elige a los personajes."
+TOPIC_READY = "Tema '{title}' listo. Lo siguiente se guarda sobre la marcha."
+TOPIC_READY_TEMPLATE = "Tema '{title}' listo desde el modelo '{template}'. Lo siguiente se guarda sobre la marcha."
+ADDED_TO_TOPIC = "Añadido al tema: {name}"
+SAVED_CHARACTER = "Guardado: {name}."
+SAVED_CHARACTER_LINE = "  Guardado: {name} ({archetype})."
+ADDED_TO_TOPIC_SHORT = "Añadido al tema."
+REPLACE_QUESTION = (
+    "¿Reemplazar el tema '{title}'? Cambian sus personajes. Sus debates guardados se conservan."
+)
+REPLACE_QUESTION_TEMPLATE = (
+    "¿Reemplazar el tema '{title}'? Cambian sus personajes y su descripción. Sus debates guardados se conservan."
+)
+TOPIC_UNCHANGED = (
+    "El tema '{title}' sigue como estaba. Los personajes nuevos que creaste están guardados y los ves en Personajes."
+)
+ROLE_NOT_SAVED = "No se guardó ningún personaje para este papel. Sigo con el siguiente."
 REVIEW_SAVE = "Guardar"
 REVIEW_TRY = "Probar con preguntas"
 REVIEW_CANCEL = "Cancelar"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from rich import box
@@ -247,6 +248,12 @@ def review_persona(
     """
     prompter = ctx.prompter
     show_list = True
+    # A fresh character is already on disk (saved when it was created): leaving only skips the review.
+    left_message = (
+        texts.REVIEW_LEFT_FRESH.format(name=check_persona(draft).persona.name)
+        if fresh
+        else "Saliste sin guardar. No se guardó nada."
+    )
     while True:
         check = check_persona(draft)
         name = check.persona.name
@@ -262,11 +269,11 @@ def review_persona(
                 completions=[*REVIEW_FIELDS, "entrevista", "ok", "q"],
             ).lower()
         except Cancelled:
-            ctx.say("Saliste sin guardar. No se guardó nada.")
+            ctx.say(left_message)
             return False
         action = action_from_answer(answer)
         if action == "cancel":
-            ctx.say("Saliste sin guardar. No se guardó nada.")
+            ctx.say(left_message)
             return False
         if action == "advanced":
             ctx.console.print(review_table(draft, check))
@@ -287,12 +294,9 @@ def review_persona(
             confirmed = dict(draft)
             for field_name in check.defaulted_fields:  # the user saw these defaults and confirmed them
                 confirmed[field_name] = check.persona.model_dump(mode="json")[field_name]
-            question = (
-                f"¿Guardar a {name} como lo ves ahora?"
-                if fresh
-                else f"¿Guardar los cambios de {name}? Reemplaza lo que tenías guardado."
-            )
-            if existing and not prompter.confirm(question):
+            # A character created a moment ago (fresh) is saved without asking; an edit of an old one asks.
+            question = f"¿Guardar los cambios de {name}? Reemplaza lo que tenías guardado."
+            if existing and not fresh and not prompter.confirm(question):
                 continue
             try:
                 cast_service.save_reviewed(confirmed, overwrite=existing)
@@ -351,7 +355,7 @@ def generate_flow(ctx: Context, slug: str | None) -> None:
             checks = cast_service.generate(count, runtime, progress=progress)
     ctx.say(f"La IA creó {len(checks)} personajes (todavía sin mirar):")
     for check in checks:
-        ctx.say(f"  {check.persona.name} ({check.persona.archetype})")
+        ctx.say(texts.SAVED_CHARACTER_LINE.format(name=check.persona.name, archetype=check.persona.archetype))
     if slug and ctx.prompter.confirm("¿Añadirlos a este tema?", default=True):
         for check in checks:
             situation_service.add_agent(slug, check.persona.slug)
@@ -373,8 +377,17 @@ def generate_flow(ctx: Context, slug: str | None) -> None:
                 return
 
 
-def propose_flow(ctx: Context, slug: str | None, initial: str = "") -> str | None:
-    """Propose, review and save a character. Returns its slug when saved, else None."""
+def propose_flow(
+    ctx: Context,
+    slug: str | None,
+    initial: str = "",
+    on_saved: Callable[[str], None] | None = None,
+) -> str | None:
+    """Propose a character, save it at once, then offer the review. Returns its slug, else None.
+
+    The character is saved (not reviewed) as soon as the AI proposes it. ``on_saved`` runs right
+    after that, so a caller can keep it even if the review is left.
+    """
     if not ctx.require_model("propose a character"):
         return None
     description = ctx.prompter.ask_multiline("Describe al personaje con tus palabras", initial=initial)
@@ -385,11 +398,16 @@ def propose_flow(ctx: Context, slug: str | None, initial: str = "") -> str | Non
         with ctx.progress(verb="está inventando al personaje") as progress:
             progress(1, 1, "personaje", "start")
             check = cast_service.propose_from_description(description, runtime)
-    ctx.say(f"La IA te propone este personaje: {check.persona.name}. Todavía no está guardado. Revisa y cambia lo que quieras.")
-    saved = review_persona(ctx, dict(check.raw), existing=False)
-    if saved and slug and ctx.prompter.confirm("¿Añadirlo a este tema?", default=True):
-        situation_service.add_agent(slug, check.persona.slug)
-    return check.persona.slug if saved else None
+    cast_service.save_new_unreviewed(dict(check.raw))
+    new_slug = check.persona.slug
+    ctx.say(texts.SAVED_CHARACTER.format(name=check.persona.name))
+    if on_saved is not None:
+        on_saved(new_slug)
+    if slug and ctx.prompter.confirm("¿Añadirlo a este tema?", default=True):
+        situation_service.add_agent(slug, new_slug)
+    ctx.say(texts.REVIEW_AFTER_SAVE)
+    review_persona(ctx, dict(check.raw), existing=True, situation_slug=slug, fresh=True)
+    return new_slug
 
 
 def edit_flow(ctx: Context, slug: str | None, only_unreviewed: bool = False) -> None:
@@ -432,10 +450,13 @@ def duplicate_flow(ctx: Context, slug: str | None) -> None:
         f"Haz una copia de {source_name} y cambia lo que quieras. "
         "Por ejemplo, haz que se deje convencer menos."
     )
-    saved = review_persona(ctx, draft, existing=False, situation_slug=slug, allow_overwrite=False)
-    if saved and slug and ctx.prompter.confirm("¿Añadirlo a este tema?", default=True):
+    cast_service.save_new_unreviewed(draft)
+    ctx.say(texts.SAVED_CHARACTER.format(name=draft["name"]))
+    if slug and ctx.prompter.confirm("¿Añadirlo a este tema?", default=True):
         situation_service.add_agent(slug, str(draft["slug"]))
-        ctx.say("Añadido al tema.")
+        ctx.say(texts.ADDED_TO_TOPIC_SHORT)
+    ctx.say(texts.REVIEW_AFTER_SAVE)
+    review_persona(ctx, draft, existing=True, situation_slug=slug, fresh=True)
 
 
 def interview_flow(ctx: Context, slug: str) -> None:

@@ -228,22 +228,55 @@ def _ask_topic_name(ctx: Context, question: str = "¿Cómo se llama el tema de d
             return title, True
 
 
+def _confirm_replace(ctx: Context, title: str, from_template: bool) -> bool:
+    """The one question before an existing topic is replaced: it names what changes."""
+    question = texts.REPLACE_QUESTION_TEMPLATE if from_template else texts.REPLACE_QUESTION
+    return ctx.prompter.confirm(question.format(title=title), default=False)
+
+
 def new_situation(ctx: Context) -> str | None:
-    """Create a topic step by step. Each confirmed part is on disk before the next question."""
+    """Create a topic step by step. Each confirmed part is on disk before the next question.
+
+    A new topic is saved on its name. Replacing an existing one writes nothing until the final yes.
+    """
+    slug = ""
+    title = ""
+    created = False
+    replacing = False
     try:
-        title, overwrite = _ask_topic_name(ctx)
+        title, replacing = _ask_topic_name(ctx)
         slug = slug_from_input(title)
+        if not replacing:
+            # Saved on its name, before any character: nothing the user confirmed is lost afterwards.
+            situation_service.create(title, [], allow_empty=True)
+            created = True
+            ctx.say(texts.TOPIC_SAVED_ON_NAME.format(title=title))
         agents = pick_personas(ctx)
-        if not agents:
-            ctx.say(texts.TEMPLATE_AT_LEAST_TWO)
+        if created:
+            for agent in agents:
+                situation_service.add_agent(slug, agent)
+            agents = situation_service.get(slug).agents
+        if len(agents) < 2:
+            ctx.say(texts.TOPIC_KEPT.format(title=title) if created else texts.TOPIC_UNCHANGED.format(title=title))
             return None
-        situation_service.create(title, agents, overwrite=overwrite)
-        ctx.say(f"Tema '{title}' creado. Lo siguiente se guarda sobre la marcha.")
+        if replacing:
+            if not _confirm_replace(ctx, title, from_template=False):
+                ctx.say(texts.TOPIC_UNCHANGED.format(title=title))
+                return None
+            situation_service.create(title, agents, overwrite=True)
+        ctx.say(texts.TOPIC_READY.format(title=title))
     except Cancelled:
-        ctx.say("Cancelado: no se creó nada.")
+        if created:
+            ctx.say(texts.TOPIC_KEPT.format(title=title))
+        else:
+            ctx.say(texts.TOPIC_UNCHANGED.format(title=title) if replacing else "Cancelado: no se creó nada.")
         return None
     except AppError as exc:
         ctx.error(exc)
+        if created:
+            ctx.say(texts.TOPIC_KEPT.format(title=title))
+        elif replacing:
+            ctx.say(texts.TOPIC_UNCHANGED.format(title=title))
         return None
     try:
         edit_brief(ctx, slug)
@@ -294,8 +327,19 @@ def list_templates(ctx: Context) -> list[SituationTemplate]:
     return templates
 
 
-def _pick_for_role(ctx: Context, role, listings: list, chosen: list[str]) -> str | None:
-    """One role: an existing character, a new one, or nobody. A typed internal name and ``c`` still work."""
+def _pick_for_role(ctx: Context, role, listings: list, chosen: list[str], slug: str | None) -> None:
+    """One role: an existing character, a new one, or nobody. A typed internal name and ``c`` still work.
+
+    The character is added to the topic ``slug`` (and to ``chosen``) as soon as it is saved.
+    With ``slug=None`` (replacing an existing topic) it is only added to ``chosen``.
+    An AI error is shown and the flow goes on with the next role.
+    """
+    def keep(agent: str) -> None:
+        if slug is not None:
+            situation_service.add_agent(slug, agent)
+            ctx.say(texts.ADDED_TO_TOPIC.format(name=persona_name(agent)))
+        chosen.append(agent)
+
     options = [
         (item.persona.slug, item.persona.name)
         for item in listings
@@ -309,18 +353,21 @@ def _pick_for_role(ctx: Context, role, listings: list, chosen: list[str]) -> str
         aliases={"c": NEW_KEY},
     )
     if key == SKIP_KEY:
-        return None
-    if key == NEW_KEY:
-        from .cast_screen import propose_flow
+        return
+    if key != NEW_KEY:
+        keep(key)
+        return
+    from .cast_screen import propose_flow
 
-        if role.description_hint:
-            ctx.console.print(Text(f"Descripción sugerida: {role.description_hint}"))
-        new_slug = propose_flow(ctx, None, initial=role.description_hint)
-        if new_slug in chosen:
-            ctx.say(f"{persona_name(new_slug)} ya participa: se salta este papel.")
-            return None
-        return new_slug
-    return key
+    if role.description_hint:
+        ctx.console.print(Text(f"Descripción sugerida: {role.description_hint}"))
+    try:
+        new_slug = propose_flow(ctx, None, initial=role.description_hint, on_saved=keep)
+    except AppError as exc:
+        ctx.error(exc)
+        return
+    if new_slug is None:
+        ctx.say(texts.ROLE_NOT_SAVED)
 
 
 def new_situation_from_template(ctx: Context) -> str | None:
@@ -332,34 +379,53 @@ def new_situation_from_template(ctx: Context) -> str | None:
     if not templates:
         ctx.say("No hay modelos de tema disponibles.")
         return None
+    slug = ""
+    title = ""
+    created = False
+    replacing = False
     try:
         key = prompter.choose("¿Qué modelo quieres?", [(t.slug, t.title_es) for t in templates])
         template = next(t for t in templates if t.slug == key)
         show_template(ctx, template)
-        title, overwrite = _ask_topic_name(ctx)
+        title, replacing = _ask_topic_name(ctx)
         slug = slug_from_input(title)
+        if not replacing:
+            # Saved on its name with the model's debate settings and description skeleton; characters follow one by one.
+            template_service.create_from_template(template.slug, title, [], allow_empty=True)
+            created = True
+            ctx.say(texts.TOPIC_SAVED_ON_NAME.format(title=title))
         listings, list_warnings = cast_service.list_personas()
         for warning in plain_warnings(list_warnings):
             prompter.warn(warning)
         ctx.say(texts.TEMPLATE_AT_LEAST_TWO)
         agents: list[str] = []
         for role in template.roles:
-            picked = _pick_for_role(ctx, role, listings, agents)
-            if picked:
-                agents.append(picked)
-                listings, _ = cast_service.list_personas()
+            _pick_for_role(ctx, role, listings, agents, slug if created else None)
+            listings, _ = cast_service.list_personas()
         if len(agents) < 2:
             ctx.say(texts.TEMPLATE_AT_LEAST_TWO)
+            ctx.say(texts.TOPIC_KEPT.format(title=title) if created else texts.TOPIC_UNCHANGED.format(title=title))
             return None
-        template_service.create_from_template(template.slug, title, agents, overwrite=overwrite)
-        ctx.say(f"Tema '{title}' creado desde el modelo '{template.title_es}'. Lo siguiente se guarda sobre la marcha.")
-    except Back:
-        return None
-    except Cancelled:
-        ctx.say("Cancelado: no se creó nada.")
+        if replacing:
+            if not _confirm_replace(ctx, title, from_template=True):
+                ctx.say(texts.TOPIC_UNCHANGED.format(title=title))
+                return None
+            template_service.create_from_template(template.slug, title, agents, overwrite=True)
+        ctx.say(texts.TOPIC_READY_TEMPLATE.format(title=title, template=template.title_es))
+    except Cancelled as exc:
+        if created:
+            ctx.say(texts.TOPIC_KEPT.format(title=title))
+        elif replacing:
+            ctx.say(texts.TOPIC_UNCHANGED.format(title=title))
+        elif not isinstance(exc, Back):
+            ctx.say("Cancelado: no se creó nada.")
         return None
     except AppError as exc:
         ctx.error(exc)
+        if created:
+            ctx.say(texts.TOPIC_KEPT.format(title=title))
+        elif replacing:
+            ctx.say(texts.TOPIC_UNCHANGED.format(title=title))
         return None
     try:
         edit_brief(ctx, slug, confirm_replace=False, from_template=True)

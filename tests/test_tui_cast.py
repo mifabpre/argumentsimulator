@@ -31,10 +31,11 @@ def test_create_from_a_description_reviews_every_value_then_saves(
 ) -> None:
     make_v2("s")
     runtime = FakeRuntime({"one_shot": [json.dumps({**LUCIA, "description": "x"})]})
-    ctx, _ = make_ctx(["c", "Una jurista pausada", ".fin", "ok", "s", "b"], runtime=runtime)
+    ctx, reader = make_ctx(["c", "Una jurista pausada", ".fin", "s", "ok", "b"], runtime=runtime)
     cast_screen(ctx, "s")
     text = screen_text(ctx)
-    assert "La IA te propone este personaje: Lucía. Todavía no está guardado." in text
+    assert "Guardado: Lucía." in text  # saved as soon as the AI proposed it, with no question
+    assert not any("¿Guardar" in prompt for prompt in reader.prompts)
     assert "Se deja convencer: normal (4)" in text and "Cómo convence: citando a quien sabe" in text  # every field is shown for review
     assert "persuasibility" not in text and "lucia" not in text.replace("Lucía", "")
     assert saved(data_root, "lucia")["params_reviewed"] is True
@@ -47,28 +48,32 @@ def test_an_invalid_proposed_value_is_flagged_blocks_saving_and_is_fixed_by_hand
 ) -> None:
     make_v2("s")
     runtime = FakeRuntime({"one_shot": [json.dumps({**LUCIA, "persuasibility": 15})]})
-    ctx, _ = make_ctx(["c", "Descripción", ".fin", "ok", "persuasibility", "7", "ok", "n", "b"], runtime=runtime)
+    ctx, _ = make_ctx(["c", "Descripción", ".fin", "n", "ok", "persuasibility", "7", "ok", "b"], runtime=runtime)
     cast_screen(ctx, "s")
     text = screen_text(ctx)
     assert "fuera del rango" in text
     assert saved(data_root, "lucia")["persuasibility"] == 7
 
 
-def test_cancelling_the_review_saves_nothing(data_root: Path, make_v2: Callable[..., Any]) -> None:
+def test_cancelling_the_review_keeps_the_new_character_unreviewed(
+    data_root: Path, make_v2: Callable[..., Any]
+) -> None:
     make_v2("s")
     runtime = FakeRuntime({"one_shot": [json.dumps(LUCIA)]})
-    ctx, _ = make_ctx(["c", "Descripción", ".fin", "q", "b"], runtime=runtime)
+    ctx, _ = make_ctx(["c", "Descripción", ".fin", "n", "q", "b"], runtime=runtime)
     cast_screen(ctx, "s")
-    assert not (data_root / "cast" / "lucia.json").exists()
-    assert "Saliste sin guardar" in screen_text(ctx)
+    assert saved(data_root, "lucia")["params_reviewed"] is False  # saved on creation, still to be looked at
+    assert "Lucía sigue guardado, pero falta que lo mires." in screen_text(ctx)
 
 
-def test_ctrl_c_during_the_review_cancels_without_saving(data_root: Path, make_v2: Callable[..., Any]) -> None:
+def test_ctrl_c_during_the_review_keeps_the_new_character_unreviewed(
+    data_root: Path, make_v2: Callable[..., Any]
+) -> None:
     make_v2("s")
     runtime = FakeRuntime({"one_shot": [json.dumps(LUCIA)]})
-    ctx, _ = make_ctx(["c", "Descripción", ".fin", KeyboardInterrupt, "b"], runtime=runtime)
+    ctx, _ = make_ctx(["c", "Descripción", ".fin", "n", KeyboardInterrupt, "b"], runtime=runtime)
     cast_screen(ctx, "s")
-    assert not (data_root / "cast" / "lucia.json").exists()
+    assert saved(data_root, "lucia")["params_reviewed"] is False
 
 
 def test_a_failed_proposal_is_a_clean_error(data_root: Path, make_v2: Callable[..., Any]) -> None:

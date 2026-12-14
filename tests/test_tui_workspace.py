@@ -169,9 +169,9 @@ def test_a_new_name_after_the_clash_creates_a_new_topic_and_replace_keeps_the_de
     make_v2("mesa", agents=("alvaro", "pepe"))
     ctx, _ = make_ctx(["Mesa", "1", "Mesa dos", "alvaro, pepe", ".fin", "n", "n"])
     assert new_situation(ctx) == "mesa-dos"
-    ctx, _ = make_ctx(["Mesa", "2", "pepe", ".fin", "n", "n"])
+    ctx, _ = make_ctx(["Mesa", "2", "pepe, alvaro", "s", ".fin", "n", "n"])
     assert new_situation(ctx) == "mesa"
-    assert situation_service.get("mesa").agents == ["pepe"]
+    assert situation_service.get("mesa").agents == ["pepe", "alvaro"]
 
 
 def test_replacing_an_existing_brief_asks_and_does_nothing_on_no(

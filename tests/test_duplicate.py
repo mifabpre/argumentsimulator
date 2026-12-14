@@ -118,7 +118,7 @@ def test_tui_duplicate_changes_a_value_and_the_review_save_marks_it_reviewed(
 ) -> None:
     make_v2("s")
     before = (real_cast / "pepe.json").read_bytes()
-    ctx, _ = make_ctx(["d", "pepe", "Pepe Terco", "persuasibility", "2", "ok", "s", "b"])
+    ctx, _ = make_ctx(["d", "pepe", "Pepe Terco", "s", "persuasibility", "2", "ok", "b"])
     cast_screen(ctx, "s")
     text = screen_text(ctx)
     assert "Haz una copia de Pepe y cambia lo que quieras." in text
@@ -128,12 +128,17 @@ def test_tui_duplicate_changes_a_value_and_the_review_save_marks_it_reviewed(
     assert (real_cast / "pepe.json").read_bytes() == before
 
 
-def test_tui_ctrl_c_before_the_save_writes_nothing(data_root: Path, real_cast: Path, make_v2: Callable[..., Any]) -> None:
+def test_tui_duplicate_is_saved_at_once_and_ctrl_c_only_skips_the_review(data_root: Path, real_cast: Path, make_v2: Callable[..., Any]) -> None:
     make_v2("s")
     names = sorted(p.name for p in real_cast.iterdir())
-    ctx, _ = make_ctx(["d", "pepe", "Pepe Terco", "persuasibility", "2", KeyboardInterrupt, "b"])
+    # The copy is saved as soon as it exists (not reviewed); Ctrl+C in the review only skips the review.
+    ctx, _ = make_ctx(["d", "pepe", "Pepe Terco", "n", "persuasibility", "2", KeyboardInterrupt, "b"])
     cast_screen(ctx, "s")
-    assert sorted(p.name for p in real_cast.iterdir()) == names
+    assert sorted(p.name for p in real_cast.iterdir()) == sorted([*names, "pepe-terco.json"])
+    kept = json.loads((real_cast / "pepe-terco.json").read_text(encoding="utf-8"))
+    assert kept["params_reviewed"] is False and kept["persuasibility"] != 2
+    assert "Guardado: Pepe Terco." in screen_text(ctx)
+    (real_cast / "pepe-terco.json").unlink()
     ctx, _ = make_ctx(["d", "pepe", KeyboardInterrupt, "b"])  # at the name question
     cast_screen(ctx, "s")
     assert sorted(p.name for p in real_cast.iterdir()) == names
