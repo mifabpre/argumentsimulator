@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from rich import box
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from ...domain.stance import display_stance
 from ...engine import commands
@@ -25,7 +26,7 @@ from ...errors import AppError
 from ...services import debates as debate_service
 from ...services import situations as situation_service
 from .. import texts
-from ..console import agent_styles, help_text
+from ..console import agent_styles, help_text, keys_text
 from ..input import Cancelled
 from ..plain import (
     COMMAND_ALIASES,
@@ -233,8 +234,10 @@ class DebateScreen:
         if not names:
             self.ctx.say(texts.DEBATE_NO_CHARACTERS)
             return None
+        styles = agent_styles(names)
         return self.ctx.prompter.choose(
-            texts.DEBATE_ASK_WHO, [(slug, name) for slug, name in names.items()], complete_keys=False
+            texts.DEBATE_ASK_WHO, [(slug, Text(name, style=styles[slug])) for slug, name in names.items()],
+            complete_keys=False,
         )
 
     def _fact_or_ask(self, word: str, rest: str) -> bool:
@@ -348,10 +351,17 @@ class DebateScreen:
         if self.view.saved_path:
             self.ctx.say(texts.DEBATE_SAVED_AT.format(path=self.view.saved_path))
 
-    def toolbar_text(self, width: int) -> str:
-        """The live panel, then the key bar as the very last line."""
-        bar = texts.KEY_BAR_PAUSED if self.view.state == "en pausa" else texts.KEY_BAR
-        return render_to_ansi(debate_panel(self.view), max(40, width - 1)) + "\n" + bar
+    def key_bar(self, styled: bool = False) -> str:
+        """The key bar (P Pausar, or P Seguir while paused). ``styled`` gives it ANSI colours."""
+        paused = self.view.state == "en pausa"
+        bar = texts.KEY_BAR_PAUSED if paused else texts.KEY_BAR
+        if not styled:
+            return bar
+        return render_to_ansi(keys_text(bar, emphasize="P" if paused else ""), 10_000)
+
+    def toolbar_text(self, width: int, styled: bool = False) -> str:
+        """The live panel, then the key bar as the very last line (``styled``: keys in colour, P Seguir stands out)."""
+        return render_to_ansi(debate_panel(self.view), max(40, width - 1)) + "\n" + self.key_bar(styled)
 
     def toolbar(self):
         from prompt_toolkit.application import get_app
@@ -361,7 +371,7 @@ class DebateScreen:
             width = get_app().output.get_size().columns
         except Exception:  # pragma: no cover - no real terminal
             width = 100
-        return ANSI(self.toolbar_text(width))
+        return ANSI(self.toolbar_text(width, styled=True))
 
     def prompt_message(self) -> str:
         return texts.DEBATE_TYPING_PROMPT if self.typing else self.view.prompt_text()

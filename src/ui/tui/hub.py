@@ -6,11 +6,12 @@ from ...errors import AppError
 from ...services import situations as situation_service
 from ...services.workspace import workspace_status
 from .. import texts
+from ..console import help_text
 from ..input import Cancelled, EndOfInput
 from ..texts import short_action
 from .context import Context, guarded
 from .guided import GuidedOption, guided_choice
-from .names import agent_names
+from .names import agent_names, topic_label
 from .situation_screen import duplicate_situation, start_new_situation
 from .tools import tools_menu
 from .workspace import workspace_screen
@@ -68,7 +69,7 @@ def pick_topic(ctx: Context, rows: list[tuple[str, str, str, str]]) -> str | Non
     if not rows:
         ctx.say(texts.HUB_NO_TOPICS)
         return None
-    options = [(slug, f"{title} · {summary}") for slug, title, summary, _ in rows]
+    options = [(slug, topic_label(title, summary)) for slug, title, summary, _ in rows]
     return ctx.prompter.choose(texts.HUB_PICK_TOPIC, options, help_text=texts.HELP_BY_SCREEN["hub"])
 
 
@@ -139,7 +140,7 @@ def run_tui(ctx: Context) -> int:
         if choice == "enter":
             choice = f"slug:{latest[0]}" if latest else "new"
         if choice == "help":
-            ctx.say(HELP)
+            ctx.console.print(help_text(HELP))
         elif choice == "demo":
             start_demo(ctx)
         elif choice == "tools":

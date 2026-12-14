@@ -19,9 +19,11 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
 
 from ..config import load_config
 from ..platform_support import EditorCommand, default_editor, system_name
@@ -36,6 +38,7 @@ COMMENT_PREFIX = "#>"
 Reader = Callable[..., str]
 Toolbar = Callable[[str], str]
 HELP_WORDS = ("?", "ayuda")
+PROMPT_ARROW = Text("> ", style="key")
 
 
 class Cancelled(Exception):
@@ -54,8 +57,10 @@ class EndOfInput(Cancelled):
     """Input ended (EOF): there is nothing more to read."""
 
 
-def input_reader(prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None) -> str:
-    """Plain ``input()`` reader (non-TTY and ``--plain``). It ignores ``toolbar``."""
+def input_reader(
+    prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None, styled: str | None = None
+) -> str:
+    """Plain ``input()`` reader (non-TTY and ``--plain``). It ignores ``toolbar`` and ``styled``."""
     return input(prompt)
 
 
@@ -64,22 +69,26 @@ def make_tty_reader(history_size: int = 200) -> Reader:
     try:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.completion import WordCompleter
+        from prompt_toolkit.formatted_text import ANSI
         from prompt_toolkit.history import InMemoryHistory
 
         session: PromptSession[str] = PromptSession(history=InMemoryHistory())
     except Exception:  # NoConsoleScreenBufferError and friends: not a real console
         return input_reader
 
-    def read(prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None) -> str:
+    def read(
+        prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None, styled: str | None = None
+    ) -> str:
         completer = WordCompleter(list(completions), ignore_case=True) if completions else None
         # ``session.prompt(bottom_toolbar=None)`` keeps the previous toolbar, so set it for every prompt.
         session.bottom_toolbar = (lambda: toolbar(session.default_buffer.text)) if toolbar is not None else None
         try:
-            return session.prompt(prompt, completer=completer)
+            return session.prompt(ANSI(styled) if styled else prompt, completer=completer)
         finally:
             session.bottom_toolbar = None
 
     read.supports_toolbar = True  # type: ignore[attr-defined]
+    read.supports_styled = True  # type: ignore[attr-defined]
     return read
 
 
@@ -137,25 +146,47 @@ class Prompter:
     # ------------------------------------------------------------------ primitives
 
     def read(
-        self, prompt: str, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None
+        self,
+        prompt: str,
+        completions: Sequence[str] | None = None,
+        toolbar: Toolbar | None = None,
+        styled: Text | None = None,
     ) -> str:
         """One raw line. Ctrl+C -> ``Cancelled``; EOF -> ``EndOfInput``.
 
-        ``toolbar`` maps the text typed so far to a line shown under the prompt. Only a reader that
-        supports it (the TTY reader) gets it.
+        ``toolbar`` maps the text typed so far to a line shown under the prompt. ``styled`` is the same
+        prompt with colours (its ``plain`` is ``prompt``). Only a reader that supports them (the TTY reader)
+        gets them, and ``styled`` only on a colour terminal, so ``--plain`` and pipes see ``prompt`` alone.
         """
+        kwargs: dict[str, Any] = {}
+        if toolbar is not None and getattr(self._read, "supports_toolbar", False):
+            kwargs["toolbar"] = toolbar
+        if styled is not None and getattr(self._read, "supports_styled", False) and self._colors():
+            kwargs["styled"] = ui_console.ansi_prompt(styled)
         try:
-            if toolbar is not None and getattr(self._read, "supports_toolbar", False):
-                return self._read(prompt, completions, toolbar=toolbar)
-            return self._read(prompt, completions)
+            return self._read(prompt, completions, **kwargs)
         except KeyboardInterrupt:
             self.console.print()
             raise Interrupted from None
         except EOFError:
             raise EndOfInput from None
 
+    def _colors(self) -> bool:
+        return self.console.is_terminal and not self.console.no_color
+
+    def read_styled(
+        self, text: Text, completions: Sequence[str] | None = None, toolbar: Toolbar | None = None
+    ) -> str:
+        """``read`` with a coloured prompt; the reader still gets ``text.plain`` as the prompt."""
+        return self.read(text.plain, completions, toolbar, styled=text)
+
+    def echo(self, text: str) -> None:
+        """User-provided text (a brief, a title, a previous value) exactly as it is: never a status colour."""
+        self.console.print(Text(text))
+
     def say(self, text: str = "") -> None:
-        self.console.print(text, markup=False)
+        """One message line. Status messages ("Guardado...", "Añadido...") get their colour from their first words."""
+        self.console.print(ui_console.say_text(text))
 
     def warn(self, text: str) -> None:
         ui_console.warn(self.console, text)
@@ -172,8 +203,9 @@ class Prompter:
         """A single line. An empty answer keeps ``default``; with no default it cancels."""
         suffix = f" [{default}]" if default else ""
         hint = f" {texts.ASK_LINE_HINT}" if required and default is None else ""
+        prompt = ui_console.prompt_text(label, f"{suffix}{hint}").append(": ")
         while True:
-            answer = self.read(f"{label}{suffix}{hint}: ", completions).strip()
+            answer = self.read_styled(prompt, completions).strip()
             if answer:
                 return answer
             if default is not None:
@@ -185,9 +217,11 @@ class Prompter:
     def confirm(self, question: str, default: bool = False) -> bool:
         """Yes/no. Enter picks ``default``; any other answer asks again; Ctrl+C is ``Cancelled``."""
         default_word = "Sí" if default else "No"
-        prompt = f"{question} Escribe S para sí o N para no. Si solo pulsas Enter, se elige {default_word}. "
+        prompt = ui_console.prompt_text(
+            question, f" Escribe S para sí o N para no. Si solo pulsas Enter, se elige {default_word}. "
+        )
         while True:
-            answer = self.read(prompt).strip().lower()
+            answer = self.read_styled(prompt).strip().lower()
             if not answer:
                 return default
             if answer in ("s", "si", "sí", "y", "yes"):
@@ -199,7 +233,7 @@ class Prompter:
     def choose(
         self,
         title: str,
-        options: Sequence[tuple[str, str]],
+        options: Sequence[tuple[str, str | Text]],
         allow_back: bool = True,
         default: str | None = None,
         aliases: Mapping[str, str] | None = None,
@@ -216,6 +250,13 @@ class Prompter:
         self.console.print(f"[title]{escape(title)}[/title]")
         shortcuts: dict[str, str] = {alias.lower(): key for alias, key in (aliases or {}).items()}
         for index, (key, label) in enumerate(options, start=1):
+            if isinstance(label, Text):  # a label with its own styles (character names, status words)
+                line = Text("  ")
+                line.append(f"{index})", style="key")
+                line.append(" ")
+                line.append_text(label)
+                self.console.print(line)
+                continue
             text = label
             if len(label) > 3 and label[1:3] == ") ":  # "g) Generar": the letter is a hidden shortcut
                 shortcuts.setdefault(label[0].lower(), key)
@@ -225,7 +266,7 @@ class Prompter:
             self.console.print(ui_console.menu_text("b) Volver", indent="  "))
         keys = [key for key, _ in options]
         while True:
-            answer = self.read("> ", keys if complete_keys else None).strip()
+            answer = self.read_styled(PROMPT_ARROW, keys if complete_keys else None).strip()
             lowered = answer.lower()
             if help_text is not None and lowered in HELP_WORDS:
                 self.say(help_text)
@@ -250,8 +291,9 @@ class Prompter:
     ) -> int:
         """An integer in ``[lo, hi]``; re-asks on invalid input. ``b`` goes back. ``?`` shows ``help_text``."""
         suffix = f" [{default}]" if default is not None else ""
+        prompt = ui_console.prompt_text(label, f" ({lo}-{hi}){suffix}").append(": ")
         while True:
-            answer = self.read(f"{label} ({lo}-{hi}){suffix}: ").strip()
+            answer = self.read_styled(prompt).strip()
             if answer.lower() in ("b", "volver"):
                 raise Back
             if help_text is not None and answer.lower() in HELP_WORDS:
@@ -291,9 +333,10 @@ class Prompter:
             return f"= {describe(value)}" if lo <= value <= hi else ""
 
         suffix = f" [{default}]" if default is not None else ""
+        prompt = ui_console.prompt_text(label, f" ({lo}-{hi}){suffix}").append(": ")
         has_toolbar = getattr(self._read, "supports_toolbar", False)
         while True:
-            answer = self.read(f"{label} ({lo}-{hi}){suffix}: ", toolbar=toolbar).strip()
+            answer = self.read_styled(prompt, toolbar=toolbar).strip()
             if answer.lower() in ("b", "volver"):
                 raise Back
             if help_text is not None and answer.lower() in HELP_WORDS:
@@ -311,7 +354,7 @@ class Prompter:
                     self.warn(f"El valor debe estar entre {lo} y {hi} (recibido: {value}).")
                     continue
             if not has_toolbar:
-                self.say(f"{value} = {describe(value)}")
+                self.console.print(Text(f"{value} = ", style="hint").append(describe(value), style="emphasis"))
             return value
 
     # ------------------------------------------------------------------ multiline
@@ -385,10 +428,10 @@ class Prompter:
 
     def _ask_block(self, title: str, initial: str = "") -> str | None:
         """Fallback: type lines until a line with only ``.fin`` (or Ctrl+Z / Ctrl+D)."""
-        self.say(f"{title}")
+        self.echo(title)
         if initial:
             self.say("Texto que había (lo que escribas lo reemplaza):")
-            self.say(initial)
+            self.echo(initial)
         self.say(texts.BLOCK_INSTRUCTIONS)
         lines: list[str] = []
         while True:

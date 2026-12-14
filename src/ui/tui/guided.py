@@ -14,7 +14,7 @@ from rich.text import Text
 
 from .. import console as ui_console
 from .. import texts
-from ..input import HELP_WORDS, Back
+from ..input import HELP_WORDS, PROMPT_ARROW, Back
 from .context import Context
 
 _OWN_KEY = re.compile(r"^(\S{1,5})\) (.*)$")
@@ -35,11 +35,14 @@ def _split_key(label: str) -> tuple[str, str]:
 
 
 def _show_next_panel(ctx: Context, next_label: str, hint: str) -> None:
-    lines: list[Text] = [Text(next_label, style="bold")]
+    lines: list[Text] = [Text(next_label, style="next")]
     if hint:
         lines.append(Text(hint, style="hint"))
     ctx.console.print(
-        Panel(Group(*lines), title=texts.NEXT_PANEL_TITLE, title_align="left", box=box.ROUNDED, padding=(1, 2))
+        Panel(
+            Group(*lines), title=Text(texts.NEXT_PANEL_TITLE, style="next"), title_align="left", box=box.ROUNDED,
+            border_style="next", padding=(1, 2),
+        )
     )
 
 
@@ -106,12 +109,12 @@ def guided_choice(
             own, _ = _split_key(option.label_es)
             if own and len(own) == 1:
                 shortcuts.setdefault(own.lower(), option.key)
-    ctx.console.print(ui_console.menu_text(_footer(bool(more), back, footer_enter), indent=""))
+    ctx.console.print(ui_console.keys_text(_footer(bool(more), back, footer_enter), dim_labels=True))
     expanded = False
     all_numbered = numbered + more_numbered
     words = list(completions or [])
     while True:
-        answer = ctx.prompter.read("> ", words or None).strip()
+        answer = ctx.prompter.read_styled(PROMPT_ARROW, words or None).strip()
         lowered = answer.lower()
         if not answer:
             if next_label is not None:

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rich.console import Console
+from rich.text import Text
 
 from ...config import load_config
 from ...errors import AppError
@@ -36,6 +37,18 @@ MODEL_NEEDED_QUESTION = (
 DETAILS_PROMPT = "Pulsa Enter para seguir · D Detalles técnicos"
 
 logger = logging.getLogger(__name__)
+
+
+def details_prompt() -> Text:
+    """``Pulsa Enter para seguir · D Detalles técnicos: `` with the keys highlighted; ``plain`` is the exact prompt."""
+    text = Text()
+    text.append("Pulsa ", style="hint")
+    text.append("Enter", style="key")
+    text.append(" para seguir · ", style="hint")
+    text.append("D", style="key")
+    text.append(" Detalles técnicos", style="hint")
+    text.append(": ")
+    return text
 
 
 @dataclass
@@ -116,7 +129,7 @@ class Context:
             return
         shown = friendly(exc, self._names_for(exc))
         ui_console.error(self.console, shown.text)
-        self.say(shown.next_step)
+        self.console.print(Text(shown.next_step, style="next"))
         pressed_enter = self.offer_details(
             [shown.details, message, f"Registro: {DataLayout(load_config().data_root).logs_dir / 'argsim.log'}"]
         )
@@ -161,13 +174,13 @@ class Context:
         Returns True when the user answered (Enter or D), False after Ctrl+C or the end of the input.
         """
         try:
-            answer = self.prompter.read(f"{DETAILS_PROMPT}: ")
+            answer = self.prompter.read_styled(details_prompt())
         except (Cancelled, EndOfInput):
             return False
         if answer.strip().lower() == "d":
             for line in lines:
                 if line:
-                    self.say(line)
+                    self.console.print(Text(line, style="hint"))
         return True
 
     def demo_banner(self) -> None:
@@ -176,7 +189,12 @@ class Context:
             ui_console.warn(self.console, DEMO_BANNER_TUI)
 
     def say(self, text: str = "") -> None:
-        self.console.print(text, markup=False)
+        """One message line: status messages ("Guardado...", "Añadido...") take their colour from their first words."""
+        self.console.print(ui_console.say_text(text))
+
+    def echo(self, text: str) -> None:
+        """User-provided text as it is, with no status colour."""
+        self.console.print(Text(text))
 
     def menu(self, line: str) -> None:
         """Print a ``key) label · key) label`` line with the keys highlighted."""
@@ -198,7 +216,7 @@ class Context:
     def pause(self, message: str = "Pulsa Enter para continuar") -> None:
         """Wait for Enter; Ctrl+C or EOF just continue."""
         try:
-            self.prompter.read(f"{message}... ")
+            self.prompter.read_styled(Text(f"{message}... ", style="hint"))
         except Cancelled:
             pass
 

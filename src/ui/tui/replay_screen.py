@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from rich.text import Text
+
 from ...config import load_config
 from ...engine.replay import describe_event, event_names, render_view
 from ...errors import AppError, InvalidInput
@@ -16,6 +18,23 @@ from ..input import Cancelled
 from ..render import name_styles_for, relations_table, styled_log_line
 from .context import Context
 from .files import open_folder
+
+
+def _step_prompt() -> Text:
+    """``Pulsa Enter para ver lo siguiente. Escribe T ... Escribe S ...`` with the keys highlighted."""
+    text = Text()
+    text.append("Pulsa ", style="hint")
+    for word, rest in (
+        ("Enter", " para ver lo siguiente. Escribe "),
+        ("T", " para ver todo de golpe. Escribe "),
+        ("S", " para salir. "),
+    ):
+        text.append(word, style="key")
+        text.append(rest, style="hint")
+    return text
+
+
+_STEP_PROMPT = _step_prompt()
 
 
 def _document_name(ref: str, situation: str | None) -> str:
@@ -102,9 +121,7 @@ def replay_screen(ctx: Context, ref: str, situation: str | None = None) -> None:
         ctx.console.print(styled_log_line(line, styles), soft_wrap=True)
         if mode == "step":
             try:
-                answer = ctx.prompter.read(
-                    "Pulsa Enter para ver lo siguiente. Escribe T para ver todo de golpe. Escribe S para salir. "
-                ).strip().lower()
+                answer = ctx.prompter.read_styled(_STEP_PROMPT).strip().lower()
             except Cancelled:
                 return
             if answer in ("q", "s"):

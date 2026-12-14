@@ -354,3 +354,19 @@ def test_ask_inline_with_a_multi_word_name_takes_the_rest_as_the_question(blocke
     screen.handle("preguntar Ana María hola qué tal")
     screen.handle("ask ana-maria otra")
     assert sent == [commands.Ask("ana-maria", "hola qué tal"), commands.Ask("ana-maria", "otra")]
+
+
+def test_the_styled_key_bar_has_key_letters_and_a_highlighted_seguir(blocked) -> None:
+    from tests.tui_helpers import RESET, style_code
+
+    screen, _, _ = blocked
+    last = screen.toolbar_text(100, styled=True).splitlines()[-1]
+    key = style_code("key")
+    assert re.sub(r"\x1b\[[0-9;]*m", "", last) == texts.KEY_BAR
+    for letter in "PDGVS":
+        assert f"{key}{letter}{RESET}" in last
+    assert f"{key}P{RESET} Pausar" in last
+    screen.view.state = "en pausa"
+    paused = screen.toolbar_text(100, styled=True).splitlines()[-1]
+    assert f"{style_code('next')}P Seguir{RESET}" in paused
+    assert re.sub(r"\x1b\[[0-9;]*m", "", paused) == texts.KEY_BAR_PAUSED

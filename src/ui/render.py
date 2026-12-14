@@ -30,7 +30,7 @@ from ..engine.compare import DebateComparison, FieldDiff, TrajectoryStep, counts
 from ..engine.replay import END_REASON_ES, STATUS_ES, conversation_label, describe_event
 from ..services.workspace import STEP_LABELS, StepStatus, WorkspaceStatus
 from . import scales, texts
-from .console import MODERATOR_STYLE, THEME, agent_styles
+from .console import MODERATOR_STYLE, THEME, agent_style, agent_styles
 from .texts import (
     STEP_TITLES,
     confidence_phrase,
@@ -133,11 +133,14 @@ def workspace_panel(status: WorkspaceStatus, names: Mapping[str, str] | None = N
     for number, step in enumerate(status.steps, start=1):
         body.extend(step_lines(step, number, names))
     title = f"{status.situation.title or status.situation.slug} · {status.done_count}/{len(status.steps)} pasos"
-    return Panel(Group(*body), title=title, title_align="left", box=box.ROUNDED)
+    return Panel(Group(*body), title=Text(title, style="title"), title_align="left", box=box.ROUNDED)
 
 
 def persona_table(
-    rows: Iterable[tuple[str, str, str, str]], title: str = "Tus personajes", show_slug: bool = False
+    rows: Iterable[tuple[str, str, str, str]],
+    title: str = "Tus personajes",
+    show_slug: bool = False,
+    styles: Mapping[str, str] | None = None,
 ) -> Table:
     """Rows of ``(slug, name, who, tag)`` as ``Nº · Nombre · Quién es`` (the internal name only on request)."""
     items = list(rows)
@@ -151,12 +154,12 @@ def persona_table(
     if with_state:
         table.add_column("Estado")
     for number, (slug, name, who, tag) in enumerate(items, start=1):
-        cells = [str(number)]
+        cells: list[RenderableType] = [Text(str(number), style="key")]
         if show_slug:
-            cells.append(escape(slug))
-        cells += [escape(name), escape(who)]
+            cells.append(Text(slug, style="hint"))
+        cells += [agent_name_text(name, (styles or {}).get(slug) or agent_style(slug)), Text(who)]
         if with_state:
-            cells.append(escape(tag))
+            cells.append(Text(tag, style="pending" if tag.startswith("falta") else ""))
         table.add_row(*cells)
     return table
 
@@ -455,8 +458,8 @@ def comparison_tables(
     if friendly:
         first, second = labels or ("", "")
         out: list[RenderableType] = [
-            Text(f"{w.left}: {first}".rstrip(": ")),
-            Text(f"{w.right}: {second}".rstrip(": ")),
+            Text(f"{w.left}: {first}".rstrip(": "), style="title"),
+            Text(f"{w.right}: {second}".rstrip(": "), style="title"),
             Text(""),
         ]
     else:

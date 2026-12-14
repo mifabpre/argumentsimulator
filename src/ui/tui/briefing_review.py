@@ -7,6 +7,7 @@ import logging
 from rich import box
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from ...domain.briefing import Briefing
 from ...errors import InvalidInput, NotFound
@@ -16,12 +17,13 @@ from ...services import situations as situation_service
 from ...services.briefing import BuildReport
 from ...services.debates import prepare_rerun
 from ...services.workspace import workspace_status
+from .. import console as ui_console
 from .. import texts
 from ..friendly import ASK_THE_INSTALLER
 from ..input import Cancelled
 from .context import Context, guarded, went_back
 from .guided import GuidedOption, guided_choice
-from .names import agent_names
+from .names import agent_names, named, style_of
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +49,18 @@ def _decided_by(briefing: Briefing) -> str:
     return ", ".join(f"{words[key]} ({label})" for key, label in _FIELD_WORDS if key in words)
 
 
-def show_briefing(ctx: Context, briefing: Briefing, name: str) -> None:
-    """What one character thinks, in four plain lines."""
-    ctx.say(texts.REVIEW_TITLE.format(name=name))
+def show_briefing(ctx: Context, briefing: Briefing, name: str, style: str = "") -> None:
+    """What one character thinks, in four plain lines. ``style`` is the colour of the character's name."""
+    before, _, after = texts.REVIEW_TITLE.partition("{name}")
+    title = Text()
+    title.append(before, style="title")
+    title.append(name, style="title")
+    if style:
+        title.stylize(style, len(before), len(before) + len(name))
+    title.append(after, style="title")
+    ctx.console.print(title)
     if not briefing.ok:
-        ctx.say("No pudo pensar su punto de partida.")
+        ui_console.warn(ctx.console, "No pudo pensar su punto de partida.")
     stance = texts.stance_phrase(briefing.initial_stance) if briefing.initial_stance else "sin postura"
     ctx.say(texts.REVIEW_OPINION.format(text=briefing.opinion or "(vacío)"))
     ctx.say(texts.REVIEW_STANCE.format(stance=stance, confidence=texts.confidence_phrase(briefing.initial_confidence)))
@@ -82,7 +91,7 @@ def overrides_flow(ctx: Context, slug: str) -> None:
         ctx.console.print(table)
         try:
             agent = ctx.prompter.choose(
-                "¿Sobre qué personaje decides?", [(a, names.get(a, a)) for a in situation_service.get(slug).agents]
+                "¿Sobre qué personaje decides?", [(a, named(slug, a, names.get(a, a))) for a in situation_service.get(slug).agents]
             )
             name = names.get(agent, agent)
             ctx.say(f"Decide tú lo que piensa {name}. Lo que no decidas, lo decide la IA.")
@@ -209,7 +218,7 @@ def review_flow(ctx: Context, slug: str) -> None:
             except NotFound:
                 ctx.prompter.warn("Todavía no se preparó a este personaje.")
                 break
-            show_briefing(ctx, briefing, names.get(agent, agent))
+            show_briefing(ctx, briefing, names.get(agent, agent), style_of(slug, agent))
             choice = ctx.prompter.choose(
                 f"Mira lo que piensa {names.get(agent, agent)}",
                 [

@@ -17,12 +17,13 @@ from ...services import situations as situation_service
 from ...services._common import resolve_layout
 from ...storage.paths import validate_slug
 from ...storage.personas import PersonaStore
+from .. import console as ui_console
 from .. import scales, texts
 from ..friendly import friendly
 from ..input import Cancelled
 from .context import Context, guarded, went_back
 from .guided import GuidedOption, guided_choice
-from .names import persona_name, plain_warnings
+from .names import named, persona_name, plain_warnings, style_of
 from .situation_screen import pick_personas
 
 REVIEW_FIELDS: tuple[str, ...] = (
@@ -76,18 +77,38 @@ def _value_in_words(draft: dict[str, Any], check: Any, name: str) -> str:
     return text
 
 
-def review_list(draft: dict[str, Any], check: Any) -> list[Text]:
-    """The numbered list of the review screen: every field with its value in words, then the actions."""
-    lines = [Text(f"Revisa a {check.persona.name}", style="title")]
+def _value_text(draft: dict[str, Any], check: Any, name: str) -> Text:
+    """``_value_in_words`` as Text: a scale word emphasised and its number dimmed."""
+    if name in scales.SCALES and _issue_for(check, name) is None:
+        value = getattr(check.persona, name)
+        return ui_console.scale_text(scales.word_for(name, value), value)
+    return Text(_value_in_words(draft, check, name))
+
+
+def review_list(draft: dict[str, Any], check: Any, style: str | None = None) -> list[Text]:
+    """The numbered list of the review screen: every field with its value in words, then the actions.
+
+    The numbers are keys, the name has its character colour (``style``) and the fields that need a look are ``pending``.
+    """
+    persona_name_text = check.persona.name
+    heading = Text(f"Revisa a {persona_name_text}", style="title")
+    if style:
+        heading.stylize(style, len("Revisa a "))
+    lines = [heading]
     for number, name in enumerate(REVIEW_FIELDS, start=1):
         bad = _issue_for(check, name) is not None
         note = f"  {texts.REVIEW_DEFAULT_NOTE}" if name in check.defaulted_fields else ""
-        line = Text(f"  {number}) {texts.REVIEW_LABELS[name]}: {_value_in_words(draft, check, name)}{note}")
+        line = Text("  ")
+        line.append(f"{number})", style="key")
+        body = Text(f" {texts.REVIEW_LABELS[name]}: ")
+        body.append_text(_value_text(draft, check, name))
+        body.append(note)
         if bad or note:
-            line.stylize("yellow")
+            body.stylize("pending")
+        line.append_text(body)
         lines.append(line)
     for offset, (_, label) in enumerate(REVIEW_ACTIONS, start=len(REVIEW_FIELDS) + 1):
-        lines.append(Text(f"  {offset}) {label}"))
+        lines.append(ui_console.menu_text(f"{offset}) {label}", indent="  "))
     return lines
 
 
@@ -163,7 +184,7 @@ def _edit_scale(ctx: Context, draft: dict[str, Any], check: Any, name: str, dire
         return _ask_number(ctx, draft, name, current)
     ctx.say(scale.raise_hint_es)
     if current is not None:
-        ctx.say(f"{texts.SCALE_NOW}: {scales.describe(name, current)}")
+        ctx.console.print(Text(f"{texts.SCALE_NOW}: ").append_text(ui_console.scale_text(scales.word_for(name, current), current)))
     words = [(f"w{index}", word) for index, word in enumerate(scale.words)]
     chosen = ctx.prompter.choose(
         scale.label_es,
@@ -258,7 +279,7 @@ def review_persona(
         check = check_persona(draft)
         name = check.persona.name
         if show_list:
-            for line in review_list(draft, check):
+            for line in review_list(draft, check, style_of(situation_slug, check.persona.slug)):
                 ctx.console.print(line)
             for text in _issue_lines(check):
                 prompter.warn(f"! {text}")
@@ -320,10 +341,10 @@ def review_persona(
         draft = _edit_one_field(ctx, draft, field_name, direct=answer.strip() in REVIEW_FIELDS)
 
 
-def _status_rows(ctx: Context, slug: str) -> list[tuple[str, str]]:
+def _status_rows(ctx: Context, slug: str, agents: list[str] | None = None) -> list[tuple[str, str]]:
     store = PersonaStore(resolve_layout())
     rows: list[tuple[str, str]] = []
-    for agent in situation_service.get(slug).agents:
+    for agent in agents if agents is not None else situation_service.get(slug).agents:
         try:
             check = store.load(agent)
         except (NotFound, InvalidInput):
@@ -337,11 +358,18 @@ def _status_rows(ctx: Context, slug: str) -> list[tuple[str, str]]:
 
 
 def _show_status(ctx: Context, slug: str) -> None:
-    table = Table(title="Personajes de este tema", box=box.SIMPLE_HEAD, title_justify="left")
+    table = Table(title=Text("Personajes de este tema", style="title"), box=box.SIMPLE_HEAD, title_justify="left")
     table.add_column("Nombre", no_wrap=True)
     table.add_column("Estado")
-    for name, state in _status_rows(ctx, slug):
-        table.add_row(escape(name), escape(state), style="red" if state.startswith("Falta crear") else None)
+    agents = situation_service.get(slug).agents
+    for agent, (name, state) in zip(agents, _status_rows(ctx, slug, agents), strict=False):
+        if state.startswith("Falta crear"):
+            state_text = Text(state, style="blocked")
+        else:
+            state_text = Text(state)
+            if state.endswith("falta que lo mires"):
+                state_text.stylize("pending", len(state) - len("falta que lo mires"))
+        table.add_row(Text(name, style=style_of(slug, agent)), state_text)
     ctx.console.print(table)
 
 
@@ -419,7 +447,7 @@ def edit_flow(ctx: Context, slug: str | None, only_unreviewed: bool = False) -> 
         ctx.say("No hay personajes que mirar." if only_unreviewed else "Todavía no tienes personajes.")
         return
     options = [
-        (item.persona.slug, item.persona.name + ("" if item.reviewed else "  (falta mirarlo)"))
+        (item.persona.slug, named(slug, item.persona.slug, item.persona.name, "" if item.reviewed else "  (falta mirarlo)"))
         for item in candidates
     ]
     chosen = ctx.prompter.choose("¿Qué personaje?", options)
@@ -440,7 +468,7 @@ def duplicate_flow(ctx: Context, slug: str | None) -> None:
     if not listings:
         ctx.say("Todavía no tienes personajes para copiar.")
         return
-    options = [(item.persona.slug, item.persona.name) for item in listings]
+    options = [(item.persona.slug, named(slug, item.persona.slug, item.persona.name)) for item in listings]
     source = ctx.prompter.choose("¿Qué personaje copias?", options)
     source_name = persona_name(source)
     new_name = ctx.prompter.ask_line("¿Cómo se llamará el nuevo personaje?")
@@ -466,10 +494,10 @@ def interview_flow(ctx: Context, slug: str) -> None:
     if not ctx.require_model("interview a character"):
         return
     store = PersonaStore(resolve_layout())
-    options: list[tuple[str, str]] = []
+    options: list[tuple[str, str | Text]] = []
     for agent in situation_service.get(slug).agents:
         try:
-            options.append((agent, store.load(agent).persona.name))
+            options.append((agent, named(slug, agent, store.load(agent).persona.name)))
         except (NotFound, InvalidInput):
             continue
     if not options:
@@ -486,7 +514,7 @@ def interview_flow(ctx: Context, slug: str) -> None:
 
 def pick_flow(ctx: Context, slug: str) -> None:
     situation = situation_service.get(slug)
-    for agent in pick_personas(ctx, exclude=situation.agents):
+    for agent in pick_personas(ctx, exclude=situation.agents, topic=slug):
         situation_service.add_agent(slug, agent)
         ctx.say(f"Añadido: {persona_name(agent)}")
 

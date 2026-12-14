@@ -13,11 +13,14 @@ import subprocess
 from collections.abc import Callable
 from typing import Literal
 
+from rich.text import Text
+
 from ...config import UserSettings, load_config
 from ...domain._util import utc_now_iso
 from ...services.model_check import ModelHealth, check_model
 from ...storage.paths import DataLayout
 from ...storage.settings import SettingsStore
+from .. import console as ui_console
 from ..input import Cancelled
 from .context import Context
 
@@ -88,7 +91,7 @@ def _sign_in(ctx: Context, program: str) -> None:
 
 
 def _show_failure(ctx: Context, health: ModelHealth) -> None:
-    ctx.say(_FAILURE_SENTENCE.get(health.reason, _FAILURE_SENTENCE["call_failed"]))
+    ctx.console.print(Text(_FAILURE_SENTENCE.get(health.reason, _FAILURE_SENTENCE["call_failed"]), style="err"))
     log_path = DataLayout(load_config().data_root).logs_dir / "argsim.log"
     ctx.offer_details([health.details, f"Registro: {log_path}"])
 
@@ -105,7 +108,7 @@ def model_setup(ctx: Context, store: SettingsStore, which: Which | None = None) 
     lookup = _which(which)
     program = lookup("opencode")
     if program is None:
-        ctx.say(NO_PROGRAM_TEXT)
+        ui_console.warn(ctx.console, NO_PROGRAM_TEXT)
         return False
     model = _ask_model(ctx, load_config().model)
     _sign_in(ctx, program)
@@ -125,7 +128,7 @@ def model_setup(ctx: Context, store: SettingsStore, which: Which | None = None) 
             if ctx.health is not None:
                 ctx.health.reset()  # nothing was proved: the start check decides
             return True
-        ctx.say(TESTING_TEXT)
+        ui_console.hint(ctx.console, TESTING_TEXT)
         health = check_model(factory, lookup)
         if health.state == "ok":
             ctx.say(TEST_OK_TEXT)
@@ -138,7 +141,7 @@ def model_setup(ctx: Context, store: SettingsStore, which: Which | None = None) 
 
 def setup_assistant(ctx: Context, store: SettingsStore, which: Which | None = None) -> bool:
     """The first-run assistant. True when the setup was saved as done; "Saltar" writes the skip."""
-    ctx.say(START_TEXT)
+    ctx.console.print(Text(START_TEXT, style="title"))
     try:
         choice: Literal["now", "skip"] = ctx.prompter.choose(  # type: ignore[assignment]
             "¿Qué quieres hacer?",

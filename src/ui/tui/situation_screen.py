@@ -18,7 +18,7 @@ from .. import texts
 from ..input import Back, Cancelled, resolve_editor
 from ..render import persona_table
 from .context import Context, guarded, went_back
-from .names import agent_names, persona_name, plain_warnings
+from .names import agent_names, named, persona_name, plain_warnings, style_of
 
 _GAP = re.compile(r"\[\[(.*?)\]\]", re.DOTALL)
 NEW_KEY = "__new__"
@@ -42,7 +42,7 @@ def _topic_title(slug: str) -> str:
     return situation.title or texts.display_name(slug)
 
 
-def pick_personas(ctx: Context, exclude: list[str] | None = None) -> list[str]:
+def pick_personas(ctx: Context, exclude: list[str] | None = None, topic: str | None = None) -> list[str]:
     """Reuse picker: choose characters by number ("1, 3"). A typed internal name still works."""
     exclude = exclude or []
     listings, warnings = cast_service.list_personas()
@@ -60,13 +60,14 @@ def pick_personas(ctx: Context, exclude: list[str] | None = None) -> list[str]:
             ctx.say("Ya participan todos tus personajes.")
         if not available:
             return []
-    ctx.console.print(persona_table(_rows(available), title="Tus personajes"))
+    styles = {item.persona.slug: style_of(topic, item.persona.slug) for item in available}
+    ctx.console.print(persona_table(_rows(available), title="Tus personajes", styles=styles))
     advanced_number = len(available) + 1
     ctx.say(f"{advanced_number}) {texts.ADVANCED_NAMES_LABEL}")
     ctx.say(texts.PICK_PERSONAS_HELP)
     raw = ctx.prompter.ask_line("Números", completions=[item.persona.slug for item in available])
     if raw.strip() == str(advanced_number):
-        ctx.console.print(persona_table(_rows(available), title="Tus personajes", show_slug=True))
+        ctx.console.print(persona_table(_rows(available), title="Tus personajes", show_slug=True, styles=styles))
         raw = ctx.prompter.ask_line(
             "Escribe los nombres internos separados por comas (o los números)",
             completions=[item.persona.slug for item in available],
@@ -158,7 +159,11 @@ def _agent_choice(ctx: Context, slug: str, title: str) -> str:
     options = []
     for agent in situation.agents:
         has = bool(situation_service.get_private(slug, agent))
-        options.append((agent, f"{names.get(agent, agent)}  ({'ya tiene su texto' if has else 'falta su texto'})"))
+        label = named(slug, agent, names.get(agent, agent))
+        label.append("  (")
+        label.append("ya tiene su texto" if has else "falta su texto", style="ok" if has else "pending")
+        label.append(")")
+        options.append((agent, label))
     return ctx.prompter.choose(title, options)
 
 
@@ -166,17 +171,24 @@ def manage_agents(ctx: Context, slug: str) -> None:
     while True:
         situation = situation_service.get(slug)
         names = agent_names(slug)
-        ctx.say("Participan: " + (", ".join(names.get(a, a) for a in situation.agents) or "(nadie todavía)"))
+        who = Text("Participan: ")
+        for position, agent in enumerate(situation.agents):
+            if position:
+                who.append(", ")
+            who.append(names.get(agent, agent), style=style_of(slug, agent))
+        if not situation.agents:
+            who.append("(nadie todavía)")
+        ctx.console.print(who)
         choice = ctx.prompter.choose(
             "Quién participa",
             [("add", "Añadir personajes que ya tienes (o crear uno)"), ("remove", "Quitar a alguien")],
         )
         if choice == "add":
-            for agent in pick_personas(ctx, exclude=situation.agents):
+            for agent in pick_personas(ctx, exclude=situation.agents, topic=slug):
                 situation_service.add_agent(slug, agent)
                 ctx.say(f"Añadido: {persona_name(agent)}")
         else:
-            agent = ctx.prompter.choose("¿A quién quitas?", [(a, names.get(a, a)) for a in situation.agents])
+            agent = ctx.prompter.choose("¿A quién quitas?", [(a, named(slug, a, names.get(a, a))) for a in situation.agents])
             if ctx.prompter.confirm(f"¿Quitar a {names.get(agent, agent)} de este tema? (lo que solo sabe se conserva)"):
                 situation_service.remove_agent(slug, agent)
                 ctx.say(f"Quitado: {names.get(agent, agent)}")

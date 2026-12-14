@@ -21,7 +21,7 @@ from .compare_screen import compare_flow
 from .context import Context, guarded, went_back
 from .files import open_folder
 from .guided import GuidedOption, guided_choice
-from .names import agent_names, plain_warnings
+from .names import agent_names, plain_warnings, topic_label
 from .replay_screen import replay_screen
 from .setup_screen import model_setup, setup_assistant
 from .situation_screen import duplicate_situation, list_templates
@@ -62,12 +62,12 @@ def list_situations(ctx: Context) -> None:
         try:
             status = workspace_status(situation.slug)
             if status.done_count == len(status.steps):
-                ctx.say(f"  {title} · todo listo")
+                ctx.console.print(topic_label(title, "todo listo", "  "))
             else:
                 names = agent_names(situation.slug)
-                ctx.say(f"  {title} · te falta: {texts.short_action(status.next_action, names)}")
+                ctx.console.print(topic_label(title, f"te falta: {texts.short_action(status.next_action, names)}", "  "))
         except Exception:  # a damaged topic must not break the list
-            ctx.say(f"  {title} · no se pudo leer este tema")
+            ctx.console.print(topic_label(title, "no se pudo leer este tema", "  "))
 
 
 def list_debates(ctx: Context) -> list:

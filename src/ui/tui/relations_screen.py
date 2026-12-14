@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rich.text import Text
+
 from ...domain.relations import (
     MAX_NOTE_CHARS,
     RELATION_KIND_ES,
@@ -13,10 +15,12 @@ from ...domain.relations import (
 from ...services import relations as relation_service
 from ...services import situations as situation_service
 from .. import texts
+from ..console import agent_styles
 from ..input import Cancelled
 from ..render import relations_table
 from .briefing_review import agent_names
 from .context import Context, guarded
+from .names import named
 
 KIND_OPTIONS = [(kind.value, label) for kind, label in RELATION_KIND_ES.items()]
 NOTE_PROMPT = texts.RELATIONS_NOTE_PROMPT
@@ -66,7 +70,14 @@ def _pick_relation(ctx: Context, active: list[Relation], names: dict[str, str], 
     if not active:
         ctx.say("Todavía no hay nada que elegir.")
         raise Cancelled
-    options = [(f"{r.source}>{r.target}", _relation_label(r, names)) for r in active]
+    styles = agent_styles(names)
+    options = []
+    for r in active:
+        label = Text()
+        label.append(names.get(r.source, r.source), style=styles.get(r.source, ""))
+        label.append(f" {kind_label(r.kind)} ")
+        label.append(names.get(r.target, r.target), style=styles.get(r.target, ""))
+        options.append((f"{r.source}>{r.target}", label))
     key = ctx.prompter.choose(title, options)
     return next(r for r in active if f"{r.source}>{r.target}" == key)
 
@@ -87,10 +98,10 @@ def _ask_note(ctx: Context, current: str = "") -> str:
 
 def _add(ctx: Context, slug: str, names: dict[str, str], gate: _Confirmation) -> None:
     agents = situation_service.get(slug).agents
-    source = ctx.prompter.choose("¿Quién siente algo hacia otro?", [(a, names.get(a, a)) for a in agents])
+    source = ctx.prompter.choose("¿Quién siente algo hacia otro?", [(a, named(slug, a, names.get(a, a))) for a in agents])
     target = ctx.prompter.choose(
         f"¿Hacia quién? ({names.get(source, source)} …)",
-        [(a, names.get(a, a)) for a in agents if a != source],
+        [(a, named(slug, a, names.get(a, a))) for a in agents if a != source],
     )
     kind = RelationKind(ctx.prompter.choose(f"Relación de {names.get(source, source)} con {names.get(target, target)}", KIND_OPTIONS))
     note = _ask_note(ctx)
