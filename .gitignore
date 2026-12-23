@@ -9,15 +9,14 @@ __pycache__/
 # Gentle AI / harness metadata
 .atl/
 
-# Runtime artifacts (generated at runtime, not source)
-cast/
-situations/
-debates/
-runs/
-tmp/
-logs/
-interviews/
-!src/templates/situations/
+# Runtime artifacts (generated at runtime, not source; only in the repo root)
+/cast/
+/situations/
+/debates/
+/runs/
+/tmp/
+/logs/
+/interviews/
 
 # User settings (per installation, never holds a secret)
 /settings.json
