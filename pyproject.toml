@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argumentsimulator"
+version = "0.1.0"
+description = "CLI that runs a multi-agent LLM debate over the opencode server"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.0,<3",
+    "rich>=13.7,<15",
+    "prompt_toolkit>=3.0.43,<4",
+]
+
+[project.scripts]
+simulador = "src.launch:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[tool.setuptools.packages.find]
+# Discover every subpackage (domain, storage, llm, services...) so a non-editable
+# install is complete. Tests and runtime data folders are not packages.
+include = ["src", "src.*"]
+
+[tool.setuptools.package-data]
+# Built-in situation templates are JSON data files read with importlib.resources.
+src = ["templates/situations/*.json"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# E501: Spanish prompt templates and user messages are long string literals;
+# no formatter is enforced yet, so line length is not linted.
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "network: test that would need the network (never run in the default suite)",
+]

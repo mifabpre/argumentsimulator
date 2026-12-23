@@ -2,11 +2,21 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-simulador/
+.pytest_cache/
+*.egg-info/
 
 # Gentle AI / harness metadata
 .atl/
 
-# Runtime artifacts (generated at runtime, not source)
-cast/
-situations/
-debates/
+# Runtime artifacts (generated at runtime, not source; only in the repo root)
+/cast/
+/situations/
+/debates/
+/runs/
+/tmp/
+/logs/
+/interviews/
+
+# User settings (per installation, never holds a secret)
+/settings.json

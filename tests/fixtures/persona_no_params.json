@@ -1,0 +1,10 @@
+{
+  "slug": "legacy-lucia",
+  "name": "Lucia Legacy",
+  "archetype": "persona sin parametros nuevos",
+  "values": ["orden", "prudencia"],
+  "persuasibility": 6,
+  "speaking_style": "pausado",
+  "red_lines": ["nunca mentir"],
+  "background": "Persona antigua sin assertiveness, verbosity, emotionality ni argument_style."
+}

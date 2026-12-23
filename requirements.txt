@@ -1,2 +1,2 @@
-opencode-py>=0.8.0
-pydantic>=2.0
+# Single source of truth: dependencies live in pyproject.toml.
+-e .

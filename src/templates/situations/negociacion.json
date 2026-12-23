@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "slug": "negociacion",
+  "title_es": "Negociación",
+  "description_es": "Una negociación entre dos partes con intereses enfrentados, cada una con su asesor.",
+  "brief_skeleton": "# Negociación: [[objeto de la negociación]]\n\n## Las partes\n[[quiénes son la parte A y la parte B]]\n\n## Historia\n[[cómo se llegó a esta negociación]]\n\n## Puntos en disputa\n[[precio, plazos, condiciones u otros asuntos]]\n\n## Alternativa si no hay acuerdo\n[[qué ocurre si la negociación fracasa]]\n",
+  "roles": [
+    {
+      "key": "parte_a",
+      "label_es": "Parte A",
+      "archetype_hint": "negociador firme",
+      "description_hint": "Quien representa a la parte A y quiere cerrar un trato favorable sin ceder lo esencial."
+    },
+    {
+      "key": "parte_b",
+      "label_es": "Parte B",
+      "archetype_hint": "negociador astuto",
+      "description_hint": "Quien representa a la parte B y defiende sus intereses con paciencia y cálculo."
+    },
+    {
+      "key": "asesor_a",
+      "label_es": "Asesor de A",
+      "archetype_hint": "consejero cauto",
+      "description_hint": "Una persona de confianza de la parte A que aconseja con datos y advierte de los riesgos."
+    },
+    {
+      "key": "asesor_b",
+      "label_es": "Asesor de B",
+      "archetype_hint": "consejero estratégico",
+      "description_hint": "Una persona de confianza de la parte B que busca ventajas y propone fórmulas de acuerdo."
+    }
+  ],
+  "debate_defaults": {
+    "min_turns_per_agent": 5,
+    "max_rounds": 3,
+    "plenary": false,
+    "plenary_turns_per_agent": 1
+  }
+}

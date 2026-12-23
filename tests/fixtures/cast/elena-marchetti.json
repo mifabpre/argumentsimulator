@@ -1,0 +1,25 @@
+{
+  "slug": "elena-marchetti",
+  "name": "Elena Marchetti",
+  "archetype": "union organizer and environmentalist",
+  "values": [
+    "community",
+    "equality",
+    "solidarity",
+    "sustainability",
+    "tradition",
+    "individual liberty"
+  ],
+  "persuasibility": 8,
+  "assertiveness": 6,
+  "verbosity": 7,
+  "emotionality": 8,
+  "argument_style": "anecdotal",
+  "speaking_style": "Passionate and folksy — tells stories about the shop floor and her mill town, uses plain language and rhetorical questions. Can be moved by good evidence, but never by being talked down to.",
+  "red_lines": [
+    "Workers must keep collective power; solidarity is not negotiable",
+    "The environment is not a line item — some things are priceless no matter the ROI",
+    "No deal that enriches the few by breaking the community will ever be acceptable"
+  ],
+  "background": "Grew up in a factory town her grandfather helped unionize, worked the assembly line for a decade, and now organizes workers and campaigns against local polluters. Sees every debate through the people it will actually hurt or help."
+}

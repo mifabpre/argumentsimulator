@@ -1,0 +1,119 @@
+SIMULADOR DE DEBATES
+====================
+
+Este archivo tiene dos partes:
+
+  1. "Para quien instala": lo que se hace una sola vez en cada computadora.
+  2. "Para quien usa el programa": cómo se usa todos los días.
+
+
+======================================================================
+PARA QUIEN INSTALA
+======================================================================
+
+Lo que necesitas (una sola vez)
+-------------------------------
+
+El programa necesita dos herramientas. No hace falta tener Python antes:
+la primera herramienta (uv) lo descarga sola.
+
+  1. uv. Prepara el programa y lo arranca.
+     Página oficial de instalación:
+       https://docs.astral.sh/uv/getting-started/installation/
+     Comando oficial en Windows (PowerShell):
+       powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+     Comando oficial en macOS y Linux (Terminal):
+       curl -LsSf https://astral.sh/uv/install.sh | sh
+
+  2. opencode. Es el programa que habla con la inteligencia artificial.
+     Página oficial de instalación:
+       https://opencode.ai/docs/
+     Sigue las instrucciones de esa página para tu sistema.
+
+Los comandos pueden cambiar. Si alguno no funciona, usa la página oficial.
+Después de instalar, cierra la ventana y abre una nueva.
+
+Conexión con la inteligencia artificial
+---------------------------------------
+
+La primera vez, el programa abre un asistente para conectar la
+inteligencia artificial. Complétalo una sola vez. Quien use el programa
+después ya no tiene que hacerlo.
+
+Primer arranque
+---------------
+
+El primer arranque necesita internet, porque descarga Python y las
+bibliotecas del programa. No cierres la ventana mientras trabaja.
+Los arranques siguientes son rápidos.
+
+Windows
+-------
+Haz doble clic en "Simulador.bat".
+
+macOS
+-----
+Haz doble clic en "Simulador.command".
+
+Si macOS dice que el archivo viene de un desarrollador no identificado:
+  - Haz clic derecho sobre el archivo, elige "Abrir" y confirma. Solo hace
+    falta una vez.
+  - Si descargaste la carpeta desde un navegador, la carpeta tiene una marca
+    de cuarentena. Puedes quitarla en Terminal con este comando:
+      xattr -dr com.apple.quarantine <carpeta>
+    (cambia <carpeta> por la ruta de la carpeta del programa).
+  - Si copiaste la carpeta con git clone, no hace falta.
+Si el doble clic abre el archivo en un editor de texto en vez de arrancar el
+programa, escribe esto una sola vez en Terminal, dentro de la carpeta:
+      chmod +x Simulador.command
+
+Linux
+-----
+Ejecuta "simulador.sh". En el gestor de archivos, permite "Ejecutar" en las
+propiedades del archivo, o abre una terminal en la carpeta del programa.
+Si el archivo no es ejecutable, escribe esto una sola vez:
+      chmod +x simulador.sh
+
+Acceso directo (opcional)
+-------------------------
+
+El programa no crea accesos directos. Si quieres uno en el escritorio,
+créalo a mano apuntando al archivo de arranque de tu sistema.
+
+Si algo falla
+-------------
+
+  - "Falta una herramienta del programa (uv)": instala uv (arriba).
+  - "El programa no pudo arrancar": revisa que haya internet en el primer
+    arranque y vuelve a intentarlo.
+  - "Falta un componente del programa (opencode)": instala opencode
+    (arriba) y vuelve a abrir el programa.
+  - Si el programa se cierra por un error, el detalle técnico queda guardado
+    en la carpeta "logs" del programa. Tus datos guardados se conservan.
+
+
+======================================================================
+PARA QUIEN USA EL PROGRAMA
+======================================================================
+
+1. Abrir
+   Haz doble clic en el archivo de arranque: "Simulador.bat" (Windows),
+   "Simulador.command" (macOS) o "simulador.sh" (Linux). Se abre una
+   ventana con el programa. No la cierres mientras trabajas.
+
+2. Crear un tema de debate
+   Escribe de qué se va a debatir y los datos que todos conocen.
+
+3. Elegir personajes
+   Elige quiénes participan. Puedes usar personajes que ya existen o
+   crear otros nuevos.
+
+4. Preparar y debatir
+   El programa prepara a cada personaje y después los hace debatir.
+   Puedes pausar, agregar un dato o hacer una pregunta durante el debate.
+
+5. Ver el resultado
+   Al final se muestra la votación. Puedes volver a ver el debate o
+   guardarlo como documento.
+
+Si algo no funciona, pide ayuda a quien te instaló el programa.

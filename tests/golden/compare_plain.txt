@@ -1,0 +1,36 @@
+Debate A: 20261212T101530123456Z-aaaa  (completado)
+Debate B: 20261212T111530123456Z-bbbb  (interrumpido)
+Semilla (solo informativo): A 1 · B 2
+
+Configuración                       
+                                    
+  Campo        Debate A   Debate B  
+ ────────────────────────────────── 
+  max_rounds   2          3         
+                                    
+Briefing: sin diferencias.
+Overrides: sin diferencias.
+Resultado                                         
+                                                  
+  Campo               Debate A     Debate B       
+ ──────────────────────────────────────────────── 
+  Estado              completado   interrumpido   
+  Resultado oficial   a favor      sin resultado  
+  Recuento            a favor: 2   -              
+                                                  
+Votos                                 
+                                      
+  Campo        Debate A     Debate B  
+ ──────────────────────────────────── 
+  Ana · voto   a favor 80   sin voto  
+                                      
+
+                                                                                                    
+  Campo                      Debate A                            Debate B                           
+ ────────────────────────────────────────────────────────────────────────────────────────────────── 
+  Ana · persuasibilidad      5                                   8                                  
+  Ana · trayectoria          inicial a favor 80 → R1 a favor     inicial a favor 80 → R1 en contra  
+                             80 → voto a favor 80                60                                 
+  Ana · cambios de postura   0                                   1                                  
+  Ana · turnos limitados     0                                   1                                  
+                                                                                                    

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "slug": "juicio",
+  "title_es": "Juicio",
+  "description_es": "Un juicio simulado con acusación, defensa, un testigo y un juez que escucha los argumentos.",
+  "brief_skeleton": "# Juicio: [[nombre del caso]]\n\n## Los hechos\n[[qué ocurrió, cuándo y dónde]]\n\n## La acusación\n[[de qué se acusa y a quién]]\n\n## La defensa\n[[qué sostiene la parte acusada]]\n\n## Las pruebas\n[[documentos, testimonios y otras pruebas disponibles]]\n\n## Lo que debe decidirse\n[[qué debe resolver el juez]]\n",
+  "roles": [
+    {
+      "key": "acusacion",
+      "label_es": "Acusación",
+      "archetype_hint": "fiscal tenaz",
+      "description_hint": "Quien sostiene la acusación, ordena los hechos y busca probar la culpa."
+    },
+    {
+      "key": "defensa",
+      "label_es": "Defensa",
+      "archetype_hint": "abogado defensor",
+      "description_hint": "Quien defiende a la parte acusada, cuestiona las pruebas y busca la duda razonable."
+    },
+    {
+      "key": "testigo",
+      "label_es": "Testigo",
+      "archetype_hint": "testigo presencial",
+      "description_hint": "Una persona que presenció los hechos y los cuenta con sus propias palabras y sus dudas."
+    },
+    {
+      "key": "juez",
+      "label_es": "Juez",
+      "archetype_hint": "juez imparcial",
+      "description_hint": "Quien escucha a ambas partes con calma, hace preguntas y pesa los argumentos."
+    }
+  ],
+  "debate_defaults": {
+    "min_turns_per_agent": 4,
+    "max_rounds": 2,
+    "plenary": true,
+    "plenary_turns_per_agent": 2
+  }
+}

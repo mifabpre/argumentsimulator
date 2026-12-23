@@ -1,0 +1,30 @@
+{
+  "situation_name": "legacy",
+  "cast_slugs": [
+    "alvaro",
+    "pepe"
+  ],
+  "brief": "Brief",
+  "turns": [
+    {
+      "round": 1,
+      "speaker": "alvaro",
+      "stance": {
+        "stance": "a favor",
+        "confidence": 70,
+        "argument": "Arg",
+        "reaction": ""
+      }
+    }
+  ],
+  "votes": [
+    {
+      "agent": "alvaro",
+      "choice": "a favor",
+      "note": "ok"
+    }
+  ],
+  "outcome": "a favor",
+  "saved_at": "2026-01-01T00:00:00+00:00",
+  "transcript_md": "# Debate: legacy\n\nTranscripcion antigua."
+}
