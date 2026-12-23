@@ -108,3 +108,10 @@ Examples:
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\ruff.exe check src tests
 ```
+
+## Documentation
+
+- [Developer documentation](docs/developer/architecture.md)
+- [User manual](docs/user/guide.md)
+- [Agent map](docs/agents/map.md)
+- [Project contract and glossary](project.md)
